@@ -58,19 +58,33 @@ else
   echo "[setup] WARNING: GOOGLE_API_KEY not set in .env — agent will not be able to call the model"
 fi
 
-# ── Generate Solana wallet if not already configured ─────────────────────────
-if [ -z "$SOLANA_PUBLIC_KEY" ]; then
-  echo "[setup] No SOLANA_PUBLIC_KEY found — generating wallet..."
-  node "$PROJECT_ROOT/scripts/gen-wallet.js" | tee /tmp/wallet-output.txt
-  echo ""
-  echo "════════════════════════════════════════════════════════"
-  echo "  ACTION REQUIRED"
-  echo "  Copy the two SOLANA_ lines above into your .env file."
-  echo "  Then re-run: bash runner/setup.sh"
-  echo "════════════════════════════════════════════════════════"
-  exit 0
+# ── Arweave / Irys (optional) ─────────────────────────────────────────────────
+# Arweave gives every journal and checkpoint a permanent, tamper-proof URL.
+# Without it, content is still indexed locally in SQLite and committed to git.
+if [ -n "$SOLANA_PUBLIC_KEY" ]; then
+  echo "[setup] Arweave: Solana wallet already configured ($SOLANA_PUBLIC_KEY)"
 else
-  echo "[setup] Solana wallet configured: $SOLANA_PUBLIC_KEY"
+  echo ""
+  echo "Arweave permanently archives every journal and checkpoint on-chain."
+  echo "It requires a funded Solana wallet (costs are tiny — fractions of a cent per entry)."
+  echo "You can skip this now and enable it later by adding SOLANA_PRIVATE_KEY to .env."
+  printf "Set up Arweave archiving now? (y/n): "
+  read -r _SETUP_ARWEAVE
+  if [ "$_SETUP_ARWEAVE" = "y" ] || [ "$_SETUP_ARWEAVE" = "Y" ]; then
+    echo "[setup] Generating Solana wallet..."
+    node "$PROJECT_ROOT/scripts/gen-wallet.js" | tee /tmp/wallet-output.txt
+    echo ""
+    echo "════════════════════════════════════════════════════════"
+    echo "  ACTION REQUIRED"
+    echo "  Copy the two SOLANA_ lines above into your .env file."
+    echo "  Fund the wallet with a small amount of SOL (~0.01 SOL is enough)."
+    echo "  Then re-run: bash runner/setup.sh"
+    echo "════════════════════════════════════════════════════════"
+    exit 0
+  else
+    echo "[setup] Skipping Arweave. Journals will be indexed locally only."
+    echo "        To enable later: node scripts/gen-wallet.js → add keys to .env"
+  fi
 fi
 
 # ── Register the x-hunter agent ───────────────────────────────────────────────
