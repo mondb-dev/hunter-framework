@@ -1,0 +1,12 @@
+{
+  "website": true,
+  "x": true,
+  "moltbook": true,
+  "linkedin": false,
+  "_notes": {
+    "website": "Publish journals and articles via git push → Vercel (or any static host). Set false to disable git push (commits still happen locally).",
+    "x": "Post tweets and quote-tweets via CDP (post_tweet.js, post_quote.js). Requires X credentials in .env.",
+    "moltbook": "Post articles and checkpoints to Moltbook (moltbook.js). Requires MOLTBOOK_API_KEY in .env.",
+    "linkedin": "Post article summaries to LinkedIn. Requires runner/post_linkedin.js and LINKEDIN_* credentials in .env. Not included by default — set true once you build the integration."
+  }
+}

@@ -190,4 +190,14 @@ else
 fi
 
 echo ""
+echo "────────────────────────────────────────────────────────"
+echo "  WHERE TO POST (config/posting.json)"
+echo "  Default: website (git push → Vercel) + X + Moltbook"
+echo "  Edit config/posting.json to enable/disable platforms:"
+echo "    website  — git push so Vercel rebuilds your journal site"
+echo "    x        — tweets and quote-tweets via CDP"
+echo "    moltbook — articles and checkpoints to Moltbook"
+echo "    linkedin — article summaries (requires post_linkedin.js)"
+echo "────────────────────────────────────────────────────────"
+echo ""
 echo "[setup] Done. Run ./runner/run.sh to start the agent."

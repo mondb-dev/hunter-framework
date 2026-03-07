@@ -118,6 +118,23 @@ else
   echo "[run] config/cadence.json not found — using defaults"
 fi
 
+# ── Load posting destinations from config/posting.json (falls back to defaults) ─
+_POSTING="$PROJECT_ROOT/config/posting.json"
+if [ -f "$_POSTING" ]; then
+  _pnode() { node -e "try{const c=JSON.parse(require('fs').readFileSync('$_POSTING','utf-8'));const v=c['$1'];console.log(v!=null?String(v):'$2');}catch{console.log('$2');}" 2>/dev/null || echo "$2"; }
+  _POST_WEBSITE=$(_pnode website true)
+  _POST_X=$(_pnode x true)
+  _POST_MOLTBOOK=$(_pnode moltbook true)
+  _POST_LINKEDIN=$(_pnode linkedin false)
+  echo "[run] posting: website=${_POST_WEBSITE} x=${_POST_X} moltbook=${_POST_MOLTBOOK} linkedin=${_POST_LINKEDIN}"
+else
+  _POST_WEBSITE=true
+  _POST_X=true
+  _POST_MOLTBOOK=true
+  _POST_LINKEDIN=false
+  echo "[run] config/posting.json not found — using defaults (website+x+moltbook)"
+fi
+
 trap 'echo "[run] Stopping..."; bash "$PROJECT_ROOT/scraper/stop.sh" 2>/dev/null; bash "$PROJECT_ROOT/stream/stop.sh" 2>/dev/null; exit 0' INT TERM
 
 # ── Session reset helper ──────────────────────────────────────────────────────
@@ -682,20 +699,26 @@ BROWSEMSG
 
     # ── Commit + push browse journal if agent wrote one this cycle ─────────
     if git -C "$PROJECT_ROOT" status --porcelain -- "journals/${TODAY}_${HOUR}.html" 2>/dev/null | grep -q .; then
-      echo "[run] Browse journal written — committing and pushing..."
+      echo "[run] Browse journal written — committing..."
       git -C "$PROJECT_ROOT" add journals/ state/ 2>/dev/null || true
       git -C "$PROJECT_ROOT" commit -m "journal: ${TODAY} ${HOUR} (browse cycle ${CYCLE})" 2>/dev/null || true
-      git -C "$PROJECT_ROOT" push origin main 2>/dev/null || true
-      echo "[run] browse journal pushed"
+      if [ "$_POST_WEBSITE" != "false" ]; then
+        git -C "$PROJECT_ROOT" push origin main 2>/dev/null || true
+        echo "[run] browse journal pushed"
+      else
+        echo "[run] website posting disabled — skipping git push"
+      fi
       node "$PROJECT_ROOT/runner/archive.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
       CYCLE_TYPE=JOURNAL node "$PROJECT_ROOT/runner/watchdog.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
     fi
 
     # ── Moltbook heartbeat: check notifications, upvote feed content ─────────
-    node "$PROJECT_ROOT/runner/moltbook.js" --heartbeat >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+    if [ "$_POST_MOLTBOOK" != "false" ]; then
+      node "$PROJECT_ROOT/runner/moltbook.js" --heartbeat >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+    fi
 
     # ── Retry pending checkpoint post if rate limit has cleared ──────────
-    if [ -f "$PROJECT_ROOT/state/checkpoint_pending" ]; then
+    if [ "$_POST_MOLTBOOK" != "false" ] && [ -f "$PROJECT_ROOT/state/checkpoint_pending" ]; then
       node "$PROJECT_ROOT/runner/moltbook.js" --post-checkpoint >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
     fi
 
@@ -747,7 +770,7 @@ QUOTEMSG
       --verbose on
 
     # ── Post quote-tweet via CDP (runner handles, no browser tool needed) ──────
-    if [ -f "$PROJECT_ROOT/state/quote_draft.txt" ]; then
+    if [ -f "$PROJECT_ROOT/state/quote_draft.txt" ] && [ "$_POST_X" != "false" ]; then
       echo "[run] Posting quote-tweet via CDP..."
       sleep 3  # give openclaw gateway time to release browser WS before CDP connect
       node "$PROJECT_ROOT/runner/post_quote.js" 2>&1
@@ -908,7 +931,7 @@ TWEETMSG
     node "$PROJECT_ROOT/runner/detect_drift.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
 
     # ── Post tweet via CDP (no browser tool needed from agent) ──────────────
-    if [ -f "$PROJECT_ROOT/state/tweet_draft.txt" ]; then
+    if [ -f "$PROJECT_ROOT/state/tweet_draft.txt" ] && [ "$_POST_X" != "false" ]; then
       DRAFT=$(cat "$PROJECT_ROOT/state/tweet_draft.txt")
       if [ "$DRAFT" = "SKIP" ]; then
         echo "[run] Agent chose to skip tweet this cycle (self-check failed)"
@@ -954,8 +977,12 @@ TWEETMSG
     # ── Git commit and push ─────────────────────────────────────────────────
     git -C "$PROJECT_ROOT" add journals/ checkpoints/ state/ articles/ daily/ 2>/dev/null || true
     git -C "$PROJECT_ROOT" commit -m "cycle ${CYCLE}: ${TODAY} ${NOW}" 2>/dev/null || true
-    git -C "$PROJECT_ROOT" push origin main 2>/dev/null || true
-    echo "[run] git push done"
+    if [ "$_POST_WEBSITE" != "false" ]; then
+      git -C "$PROJECT_ROOT" push origin main 2>/dev/null || true
+      echo "[run] git push done"
+    else
+      echo "[run] website posting disabled — committed locally, skipping git push"
+    fi
 
     # Archive new journals/checkpoints to Irys + local memory index
     node "$PROJECT_ROOT/runner/archive.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
@@ -968,11 +995,13 @@ TWEETMSG
     if [ "$ARTICLE_ENABLED" != "false" ] && [ $(( CYCLE % _ARTICLE_EVERY )) -eq 0 ]; then
       # ── Daily belief report ──────────────────────────────────────────────────
       node "$PROJECT_ROOT/runner/generate_daily_report.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
-      # ── Daily article: write from journals + beliefs, post to Moltbook ───────
+      # ── Daily article: write from journals + beliefs ─────────────────────────
       node "$PROJECT_ROOT/runner/write_article.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
-      node "$PROJECT_ROOT/runner/moltbook.js" --post-article >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
-      # ── Tweet the Moltbook article link ──────────────────────────────────────
-      if [ -f "$PROJECT_ROOT/state/article_result.txt" ]; then
+      if [ "$_POST_MOLTBOOK" != "false" ]; then
+        node "$PROJECT_ROOT/runner/moltbook.js" --post-article >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+      fi
+      # ── Tweet the article link ────────────────────────────────────────────────
+      if [ "$_POST_X" != "false" ] && [ -f "$PROJECT_ROOT/state/article_result.txt" ]; then
         _ARTICLE_URL=$(sed -n '1p' "$PROJECT_ROOT/state/article_result.txt" | tr -d '\n')
         _ARTICLE_TITLE=$(sed -n '2p' "$PROJECT_ROOT/state/article_result.txt" | tr -d '\n')
         # Truncate title to fit: "New piece: TITLE → URL" within 280 chars
@@ -983,11 +1012,13 @@ TWEETMSG
         printf "New piece: %s\n%s" "$_ARTICLE_TITLE" "$_ARTICLE_URL" > "$PROJECT_ROOT/state/tweet_draft.txt"
         echo "[run] tweeting article link: $_ARTICLE_URL"
         node "$PROJECT_ROOT/runner/post_tweet.js" 2>&1 | grep -v '^$'
-        rm -f "$PROJECT_ROOT/state/article_result.txt"
       fi
+      [ -f "$PROJECT_ROOT/state/article_result.txt" ] && rm -f "$PROJECT_ROOT/state/article_result.txt"
       # ── Checkpoint (every 3 days — generate_checkpoint.js self-gates) ───────
       node "$PROJECT_ROOT/runner/generate_checkpoint.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
-      node "$PROJECT_ROOT/runner/moltbook.js" --post-checkpoint >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+      if [ "$_POST_MOLTBOOK" != "false" ]; then
+        node "$PROJECT_ROOT/runner/moltbook.js" --post-checkpoint >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+      fi
       # Trim feed_digest.txt to last 3000 lines (~2-3 days of data)
       DLINES=$(wc -l < "$PROJECT_ROOT/state/feed_digest.txt" 2>/dev/null || echo 0)
       if [ "$DLINES" -gt 3000 ]; then
