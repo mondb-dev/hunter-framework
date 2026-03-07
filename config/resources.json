@@ -1,0 +1,12 @@
+{
+  "_comment": "Resource config — defines where the agent hunts. Run `node scripts/setup_resource.js` to add entries via the wizard.",
+  "resources": [
+    {
+      "name": "x-feed",
+      "type": "x",
+      "enabled": true,
+      "description": "X/Twitter main feed via CDP (default source)",
+      "scraper": "scraper/collect.js"
+    }
+  ]
+}

@@ -79,6 +79,44 @@ else
   echo "[scraper] reply loop started (pid $RPID, interval=${REPLY_INTERVAL}s)"
 fi
 
+# ── Web resource collector loop ───────────────────────────────────────────────
+WEB_PID_FILE="$SCRIPT_DIR/web.pid"
+WEB_INTERVAL="${WEB_INTERVAL:-600}"   # default: same as collect
+
+if [ -f "$SCRIPT_DIR/../config/resources.json" ]; then
+  _HAS_WEB=$(node -e "
+    try {
+      const r=JSON.parse(require('fs').readFileSync('$(cd "$SCRIPT_DIR/.." && pwd)/config/resources.json'));
+      const n=(r.resources||[]).filter(x=>x.type==='web'&&x.enabled!==false).length;
+      console.log(n);
+    } catch { console.log(0); }
+  " 2>/dev/null || echo 0)
+else
+  _HAS_WEB=0
+fi
+
+if [ "$_HAS_WEB" -gt 0 ]; then
+  if [ -f "$WEB_PID_FILE" ] && kill -0 "$(cat "$WEB_PID_FILE")" 2>/dev/null; then
+    echo "[scraper] web collector loop already running (pid $(cat "$WEB_PID_FILE"))"
+  else
+    web_loop() {
+      echo "[web] web collector loop started (interval=${WEB_INTERVAL}s)" >> "$LOG_FILE" 2>&1
+      while true; do
+        START=$(date +%s)
+        echo "[web] $(date +%H:%M:%S) — running collect_web..." >> "$LOG_FILE" 2>&1
+        node "$SCRIPT_DIR/collect_web.js" >> "$LOG_FILE" 2>&1
+        ELAPSED=$(( $(date +%s) - START ))
+        WAIT=$(( WEB_INTERVAL - ELAPSED ))
+        [ "$WAIT" -gt 0 ] && sleep "$WAIT"
+      done
+    }
+    web_loop &
+    WPID=$!
+    echo $WPID > "$WEB_PID_FILE"
+    echo "[scraper] web collector loop started (pid $WPID, interval=${WEB_INTERVAL}s)"
+  fi
+fi
+
 # ── Follows loop ──────────────────────────────────────────────────────────────
 if [ -f "$FOLLOWS_PID_FILE" ] && kill -0 "$(cat "$FOLLOWS_PID_FILE")" 2>/dev/null; then
   echo "[scraper] follows loop already running (pid $(cat "$FOLLOWS_PID_FILE"))"

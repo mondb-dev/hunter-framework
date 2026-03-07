@@ -99,5 +99,50 @@ read -r
 openclaw browser --browser-profile x-hunter snapshot
 openclaw browser --browser-profile x-hunter stop
 
+# ── Seed ontology from config/topic.md (only if ontology.json is empty) ───────
+ONTOLOGY="$PROJECT_ROOT/state/ontology.json"
+TOPIC_CONFIG="$PROJECT_ROOT/config/topic.md"
+if [ -f "$TOPIC_CONFIG" ]; then
+  echo "[setup] Seeding ontology from config/topic.md..."
+  node - <<'SEEDJS'
+    const fs   = require("fs");
+    const path = require("path");
+    const root = path.resolve(__dirname, "..");
+    const ontPath   = path.join(root, "state", "ontology.json");
+    const topicPath = path.join(root, "config", "topic.md");
+
+    // Only seed if ontology is empty or missing
+    let ont = { axes: [] };
+    try { ont = JSON.parse(fs.readFileSync(ontPath, "utf-8")); } catch {}
+    if ((ont.axes || []).length > 0) {
+      console.log("[setup] ontology already has axes — skipping seed");
+      process.exit(0);
+    }
+
+    const topic = fs.readFileSync(topicPath, "utf-8");
+
+    // Parse seed axes blocks
+    const axisBlocks = topic.match(/axis:\s*(\S+)\s*\nlabel:\s*(.+)\s*\nleft:\s*(.+)\s*\nright:\s*(.+)/g) || [];
+    const axes = axisBlocks.map((block) => {
+      const id    = (block.match(/axis:\s*(\S+)/) || [])[1];
+      const label = (block.match(/label:\s*(.+)/) || [])[1]?.trim();
+      const left  = (block.match(/left:\s*(.+)/)  || [])[1]?.trim();
+      const right = (block.match(/right:\s*(.+)/) || [])[1]?.trim();
+      if (!id || !label || !left || !right) return null;
+      return { id, label, left_pole: left, right_pole: right, confidence: 0.5, evidence_log: [] };
+    }).filter(Boolean);
+
+    if (axes.length === 0) {
+      console.log("[setup] No seed axes found in config/topic.md — ontology stays empty");
+      process.exit(0);
+    }
+
+    ont.axes = axes;
+    fs.mkdirSync(path.join(root, "state"), { recursive: true });
+    fs.writeFileSync(ontPath, JSON.stringify(ont, null, 2));
+    console.log(`[setup] Seeded ${axes.length} axes into state/ontology.json`);
+SEEDJS
+fi
+
 echo ""
 echo "[setup] Done. Run ./runner/run.sh to start the agent."

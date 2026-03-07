@@ -90,15 +90,33 @@ bash "$PROJECT_ROOT/scraper/start.sh"
 rm -f "$PROJECT_ROOT/state/curiosity_directive.txt"
 
 CYCLE=0
-BROWSE_INTERVAL=1200  # 20 minutes in seconds
-TWEET_EVERY=6         # tweet on cycles 6, 12, 18, ... (every 2 hours)
-QUOTE_OFFSET=3        # quote-tweet on cycles 3, 9, 15, ... (midpoint between tweets)
 TWEET_START=7         # earliest hour to post original tweets (0-23 UTC)
 TWEET_END=23          # latest hour exclusive
-CURIOSITY_EVERY=12    # refresh curiosity directive every ~4h (was 4)
+CURIOSITY_EVERY=12    # refresh curiosity directive every ~4h
 GATEWAY_PORT=18789    # openclaw gateway WebSocket/HTTP port
 CDP_PORT=18801        # Chrome DevTools Protocol port
 GATEWAY_ERR_LOG="$HOME/.openclaw-x-hunter/logs/gateway.err.log"  # x-hunter gateway error log
+
+# ── Load cadence from config/cadence.json (falls back to defaults) ────────────
+_CADENCE="$PROJECT_ROOT/config/cadence.json"
+if [ -f "$_CADENCE" ]; then
+  _cnode() { node -e "try{const c=JSON.parse(require('fs').readFileSync('$_CADENCE','utf-8'));const v=c['$1'];console.log(v!=null?v:'$2');}catch{console.log('$2');}" 2>/dev/null || echo "$2"; }
+  BROWSE_INTERVAL=$(_cnode browse_interval_seconds 1200)
+  TWEET_EVERY=$(_cnode tweet_every_cycles 6)
+  QUOTE_OFFSET=$(_cnode quote_offset_cycles 3)
+  ARTICLE_ENABLED=$(_cnode article_enabled true)
+  QUOTE_ENABLED=$(_cnode quote_enabled true)
+  TWEET_ENABLED=$(_cnode tweet_enabled true)
+  echo "[run] cadence loaded: browse=${BROWSE_INTERVAL}s tweet_every=${TWEET_EVERY} quote_offset=${QUOTE_OFFSET} article=${ARTICLE_ENABLED}"
+else
+  BROWSE_INTERVAL=1200
+  TWEET_EVERY=6
+  QUOTE_OFFSET=3
+  ARTICLE_ENABLED=true
+  QUOTE_ENABLED=true
+  TWEET_ENABLED=true
+  echo "[run] config/cadence.json not found — using defaults"
+fi
 
 trap 'echo "[run] Stopping..."; bash "$PROJECT_ROOT/scraper/stop.sh" 2>/dev/null; bash "$PROJECT_ROOT/stream/stop.sh" 2>/dev/null; exit 0' INT TERM
 
@@ -286,6 +304,16 @@ while true; do
   elif [ $(( CYCLE % TWEET_EVERY )) -eq $QUOTE_OFFSET ]; then
     CYCLE_TYPE="QUOTE"
   else
+    CYCLE_TYPE="BROWSE"
+  fi
+
+  # Suppress TWEET/QUOTE/ARTICLE if disabled in cadence.json
+  if [ "$CYCLE_TYPE" = "TWEET" ] && [ "$TWEET_ENABLED" = "false" ]; then
+    echo "[run] Tweets disabled in cadence.json — running as BROWSE"
+    CYCLE_TYPE="BROWSE"
+  fi
+  if [ "$CYCLE_TYPE" = "QUOTE" ] && [ "$QUOTE_ENABLED" = "false" ]; then
+    echo "[run] Quotes disabled in cadence.json — running as BROWSE"
     CYCLE_TYPE="BROWSE"
   fi
 
@@ -521,6 +549,8 @@ FIRSTMSG
       } catch(e){ console.log('  (could not read ontology.json: '+e.message+')'); }
     " 2>/dev/null || echo "  (none yet)")
 
+    _TOPIC_CONFIG=$(cat "$PROJECT_ROOT/config/topic.md" 2>/dev/null | sed "s/\`/'/g" || echo "")
+
     # Journal task: only if no journal file exists for this hour yet
     _BROWSE_JOURNAL_PATH="$PROJECT_ROOT/journals/${TODAY}_${HOUR}.html"
     if [ -f "$_BROWSE_JOURNAL_PATH" ]; then
@@ -545,6 +575,8 @@ Digest format:
   v=velocity  T=trust(0-10)  N=novelty(0-5, 5=rarest)  TRENDING=doubled vs prev window
   <- novel = singleton with N>=4.0
 
+── TOPIC FOCUS ──────────────────────────────────────────────────────────
+$_TOPIC_CONFIG
 ── BROWSE NOTES (recent) ────────────────────────────────────────────────
 $_BROWSE_NOTES
 ── LAST CRITIQUE ────────────────────────────────────────────────────────
@@ -808,11 +840,15 @@ QUOTEMSG
       _TWEET_JOURNAL_TASK="Write journals/${TODAY}_${HOUR}.html"
     fi
 
+    _TOPIC_CONFIG=$(cat "$PROJECT_ROOT/config/topic.md" 2>/dev/null | sed "s/\`/'/g" || echo "")
+
     AGENT_MSG=$(cat <<TWEETMSG
 Today is $TODAY $NOW. Tweet cycle $CYCLE -- FILE-ONLY. No browser tool at any point.
 
 All files are pre-loaded below. Do NOT call any read_file tools.
 
+── TOPIC FOCUS ──────────────────────────────────────────────────────────
+$_TOPIC_CONFIG
 ── BROWSE NOTES ─────────────────────────────────────────────────────────
 $_BROWSE_NOTES_FULL
 ── MEMORY RECALL ────────────────────────────────────────────────────────
@@ -927,8 +963,9 @@ TWEETMSG
     # Watchdog: verify latest journal committed, pushed, and on Arweave
     CYCLE_TYPE=JOURNAL node "$PROJECT_ROOT/runner/watchdog.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
 
-    # Article maintenance (every 12h = 36 cycles)
-    if [ $(( CYCLE % (TWEET_EVERY * 6) )) -eq 0 ]; then
+    # Article maintenance (cadence: article_every_cycles, default 36 = 12h)
+    _ARTICLE_EVERY=$(node -e "try{const c=JSON.parse(require('fs').readFileSync('$PROJECT_ROOT/config/cadence.json','utf-8'));console.log(c.article_every_cycles||($TWEET_EVERY*6));}catch{console.log($TWEET_EVERY*6);}" 2>/dev/null || echo $(( TWEET_EVERY * 6 )))
+    if [ "$ARTICLE_ENABLED" != "false" ] && [ $(( CYCLE % _ARTICLE_EVERY )) -eq 0 ]; then
       # ── Daily belief report ──────────────────────────────────────────────────
       node "$PROJECT_ROOT/runner/generate_daily_report.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
       # ── Daily article: write from journals + beliefs, post to Moltbook ───────
