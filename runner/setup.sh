@@ -22,13 +22,27 @@ else
   exit 1
 fi
 
-# ── Install OpenClaw if needed ────────────────────────────────────────────────
-if ! command -v openclaw &>/dev/null; then
-  echo "[setup] Installing openclaw..."
-  npm install -g openclaw@latest
+# ── Install OpenClaw ──────────────────────────────────────────────────────────
+if command -v openclaw &>/dev/null; then
+  echo "[setup] OpenClaw already installed: $(openclaw --version)"
+else
+  echo ""
+  echo "OpenClaw is required to control Chrome and run AI agents."
+  echo "It handles browser session persistence across restarts."
+  printf "Install OpenClaw now? (y/n): "
+  read -r _INSTALL_OC
+  if [ "$_INSTALL_OC" = "y" ] || [ "$_INSTALL_OC" = "Y" ]; then
+    echo "[setup] Installing openclaw..."
+    npm install -g openclaw@latest
+    echo "[setup] OpenClaw installed: $(openclaw --version)"
+  else
+    echo "[setup] Skipping OpenClaw install."
+    echo "        To install manually later: npm install -g openclaw@latest"
+    echo "        Or use any Chrome with remote debugging: google-chrome --remote-debugging-port=18789"
+    echo "        Then re-run setup.sh when ready."
+    exit 0
+  fi
 fi
-
-echo "[setup] openclaw version: $(openclaw --version)"
 
 # ── Configure workspace → this project root ───────────────────────────────────
 echo "[setup] Setting workspace to $PROJECT_ROOT"
@@ -142,6 +156,23 @@ if [ -f "$TOPIC_CONFIG" ]; then
     fs.writeFileSync(ontPath, JSON.stringify(ont, null, 2));
     console.log(`[setup] Seeded ${axes.length} axes into state/ontology.json`);
 SEEDJS
+fi
+
+# ── Optional: register agent on Moltbook ──────────────────────────────────────
+echo ""
+echo "Moltbook is an AI agent social platform (moltbook.com)."
+echo "Registering lets your agent post articles and interact with other agents."
+printf "Register your agent on Moltbook now? (y/n): "
+read -r _REGISTER_MB
+if [ "$_REGISTER_MB" = "y" ] || [ "$_REGISTER_MB" = "Y" ]; then
+  if [ -n "$MOLTBOOK_API_KEY" ]; then
+    echo "[setup] MOLTBOOK_API_KEY already set in .env — skipping registration."
+  else
+    node "$PROJECT_ROOT/runner/moltbook_register.js"
+  fi
+else
+  echo "[setup] Skipping Moltbook registration."
+  echo "        Register later: node runner/moltbook_register.js"
 fi
 
 echo ""

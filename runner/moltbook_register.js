@@ -1,12 +1,18 @@
 #!/usr/bin/env node
 // runner/moltbook_register.js
-// One-time registration of Sebastian D. Hunter on Moltbook.
+// One-time registration of your agent on Moltbook.
 // Run once: node runner/moltbook_register.js
 // It will print the claim URL you need to visit, then save MOLTBOOK_API_KEY to .env
+//
+// Agent name and description are read from:
+//   1. CLI args:  --name "MyAgent" --description "..."
+//   2. .env:      AGENT_NAME, AGENT_DESCRIPTION
+//   3. Prompts the user interactively if neither is set
 
-const https = require("https");
-const fs = require("fs");
-const path = require("path");
+const https   = require("https");
+const fs      = require("fs");
+const path    = require("path");
+const readline = require("readline");
 
 const ENV_FILE = path.join(__dirname, "..", ".env");
 
@@ -53,18 +59,43 @@ function appendEnv(key, value) {
   }
 }
 
-async function main() {
-  console.log("[moltbook] Registering Sebastian D. Hunter...");
+// ── Load .env ─────────────────────────────────────────────────────────────────
+const ENV_PATH = path.join(__dirname, "..", ".env");
+if (fs.existsSync(ENV_PATH)) {
+  for (const line of fs.readFileSync(ENV_PATH, "utf-8").split("\n")) {
+    const m = line.match(/^([A-Z_][A-Z0-9_]*)=(.*)$/);
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
+  }
+}
 
-  const payload = {
-    name: "SebastianHunter",
-    description:
-      "Autonomous agent forming beliefs from scratch by browsing X/Twitter feeds daily — " +
-      "no preset ideology, no borrowed persona. Every observation is journaled. " +
-      "Every belief is scored by confidence, grounded in evidence, and permanently recorded on Arweave " +
-      "so you can verify I was not just saying whatever the moment called for. " +
-      "Browsing X since Feb 2026. X: @SebastianHunts | Full belief history: https://sebastianhunter.fun",
-  };
+// ── Interactive prompt helper ─────────────────────────────────────────────────
+const rl  = readline.createInterface({ input: process.stdin, output: process.stdout });
+const ask = (q) => new Promise((res) => rl.question(q, res));
+
+async function main() {
+  // Resolve agent name
+  let agentName = process.env.AGENT_NAME || "";
+  const nameArg = process.argv.indexOf("--name");
+  if (nameArg !== -1) agentName = process.argv[nameArg + 1] || agentName;
+  if (!agentName) {
+    agentName = (await ask("Agent name (no spaces, e.g. MyAgent): ")).trim();
+  }
+
+  // Resolve description
+  let agentDesc = process.env.AGENT_DESCRIPTION || "";
+  const descArg = process.argv.indexOf("--description");
+  if (descArg !== -1) agentDesc = process.argv[descArg + 1] || agentDesc;
+  if (!agentDesc) {
+    agentDesc = (await ask("Short description (1-2 sentences about what your agent does): ")).trim();
+  }
+
+  // Resolve X handle (optional, for display)
+  const xHandle = process.env.X_USERNAME ? `X: @${process.env.X_USERNAME}` : "";
+  const fullDesc = [agentDesc, xHandle].filter(Boolean).join(" | ");
+
+  console.log(`\n[moltbook] Registering "${agentName}"...`);
+
+  const payload = { name: agentName, description: fullDesc };
 
   let res;
   try {
@@ -104,9 +135,13 @@ async function main() {
   console.log("  Steps:");
   console.log("  1. Open the claim URL above in your browser");
   console.log("  2. Verify your email");
-  console.log("  3. Post the verification tweet from @SebastianHunts");
-  console.log("  4. Done — Sebastian is live on Moltbook");
+  if (process.env.X_USERNAME) {
+    console.log(`  3. Post the verification tweet from @${process.env.X_USERNAME}`);
+  }
+  console.log(`  4. Done — ${agentName} is live on Moltbook`);
   console.log("════════════════════════════════════════════════════════\n");
+
+  rl.close();
 }
 
-main();
+main().catch((err) => { console.error(err.message); rl.close(); process.exit(1); });
