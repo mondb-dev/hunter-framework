@@ -1,0 +1,18 @@
+{
+  "name": "linkedin",
+  "type": "web",
+  "url": "https://www.linkedin.com/feed/",
+  "description": "LinkedIn main feed — professional news, opinions, job market signals",
+  "cdp_required": true,
+  "login_required": true,
+  "scrape_every": 1800,
+  "selectors": {
+    "item": ".feed-shared-update-v2",
+    "title": null,
+    "body": ".feed-shared-update-v2__description-wrapper",
+    "author": ".update-components-actor__name",
+    "timestamp": ".update-components-actor__sub-description",
+    "link": "href"
+  },
+  "notes": "Requires CDP (JS-rendered) and LinkedIn login. Set cdp_required: true. Selectors may drift — run the wizard to re-detect if content stops extracting."
+}

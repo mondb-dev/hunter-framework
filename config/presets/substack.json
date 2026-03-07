@@ -1,0 +1,17 @@
+{
+  "name": "substack",
+  "type": "web",
+  "url": "https://YOUR_PUBLICATION.substack.com",
+  "description": "Substack publication feed — newsletters and long-form writing",
+  "cdp_required": false,
+  "scrape_every": 3600,
+  "selectors": {
+    "item": "div.post-preview",
+    "title": "a.post-preview-title",
+    "body": "div.post-preview-description",
+    "author": "a.profile-img-link",
+    "timestamp": "time",
+    "link": "href"
+  },
+  "notes": "Replace YOUR_PUBLICATION with the Substack slug. Public posts visible without login. Paid posts will show preview only."
+}

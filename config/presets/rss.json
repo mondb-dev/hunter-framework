@@ -1,0 +1,17 @@
+{
+  "name": "rss",
+  "type": "rss",
+  "url": "https://YOUR_FEED_URL/feed.xml",
+  "description": "Any RSS/Atom feed — blogs, news sites, podcasts",
+  "cdp_required": false,
+  "scrape_every": 1800,
+  "selectors": {
+    "item": "item",
+    "title": "title",
+    "body": "description",
+    "author": "author",
+    "timestamp": "pubDate",
+    "link": "link"
+  },
+  "notes": "Works with any standard RSS or Atom feed. collect_web.js uses XML parsing for type=rss resources. Replace the URL with your target feed."
+}

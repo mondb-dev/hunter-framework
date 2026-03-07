@@ -245,32 +245,107 @@ function saveResources(cfg) {
   fs.writeFileSync(RESOURCES_CFG, JSON.stringify(cfg, null, 2));
 }
 
+// ── Presets ───────────────────────────────────────────────────────────────────
+
+const PRESETS_DIR = path.join(ROOT, "config", "presets");
+
+function loadPresets() {
+  if (!fs.existsSync(PRESETS_DIR)) return [];
+  return fs.readdirSync(PRESETS_DIR)
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => {
+      try { return JSON.parse(fs.readFileSync(path.join(PRESETS_DIR, f), "utf-8")); }
+      catch { return null; }
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function applyPreset(preset) {
+  console.log(`\n[wizard] Preset: ${preset.name}`);
+  console.log(`  URL:   ${preset.url}`);
+  console.log(`  Note:  ${preset.notes || ""}`);
+  if (preset.login_required) console.log("  ⚠  Requires login — make sure your CDP browser is already logged in.");
+  if (preset.cdp_required)   console.log("  ⚠  Requires CDP (JS-rendered page).");
+
+  // Allow user to override the URL (e.g. specific subreddit, Substack slug)
+  const urlOverride = (await ask(`\nURL [${preset.url}]: `)).trim();
+  const finalUrl = urlOverride || preset.url;
+
+  let selectors = { ...preset.selectors };
+
+  const editSel = (await ask("Edit selectors before saving? (y/n) [n]: ")).trim().toLowerCase();
+  if (editSel === "y") {
+    for (const key of ["item", "title", "body", "author", "timestamp", "link"]) {
+      const current = selectors[key] || "";
+      const val = (await ask(`  ${key} [${current}]: `)).trim();
+      if (val) selectors[key] = val;
+    }
+  }
+
+  const name        = (await ask(`\nResource name [${preset.name}]: `)).trim() || preset.name;
+  const description = (await ask(`Description [${preset.description}]: `)).trim() || preset.description;
+
+  return {
+    name,
+    type:         preset.type || "web",
+    enabled:      true,
+    url:          finalUrl,
+    description,
+    scrape_every: preset.scrape_every || 900,
+    cdp_required: preset.cdp_required || false,
+    selectors,
+    scraper:      "scraper/collect_web.js",
+  };
+}
+
 // ── Main wizard ───────────────────────────────────────────────────────────────
 
 (async () => {
   console.log("\n=== Hunter Framework — Resource Setup Wizard ===\n");
   console.log("This wizard adds a new web source for the agent to monitor.");
-  console.log("Requires: Chrome with CDP running, Ollama with qwen2.5:7b\n");
 
-  // Check Ollama
-  const ollamaCheck = await httpGet(`${OLLAMA_URL}/api/tags`).catch(() => null);
-  if (!ollamaCheck || ollamaCheck.status !== 200) {
-    console.error(`[wizard] ERROR: Ollama not reachable at ${OLLAMA_URL}`);
-    console.error("  Start it with: ollama serve");
-    process.exit(1);
-  }
-  console.log(`[wizard] Ollama OK (${OLLAMA_URL})`);
+  const presets = loadPresets();
 
-  // Check CDP
-  const cdpCheck = await httpGet(`${CDP_URL}/json`).catch(() => null);
-  const cdpOk = cdpCheck && cdpCheck.status === 200;
-  if (!cdpOk) {
-    console.warn(`[wizard] WARNING: CDP not reachable at ${CDP_URL}`);
-    console.warn("  Selector detection requires Chrome running.");
-    console.warn("  You can still add a resource manually and fill selectors yourself.\n");
+  // Show preset menu
+  console.log("\nAvailable presets:");
+  presets.forEach((p, i) => {
+    const flags = [p.cdp_required ? "needs CDP" : "HTTP", p.login_required ? "needs login" : "public"].join(", ");
+    console.log(`  ${i + 1}. ${p.name.padEnd(14)} — ${p.description.slice(0, 55)} (${flags})`);
+  });
+  console.log(`  ${presets.length + 1}. custom         — detect selectors automatically via Ollama + CDP`);
+
+  const choice = (await ask(`\nPick a source (1-${presets.length + 1}): `)).trim();
+  const choiceNum = parseInt(choice, 10);
+
+  let entry;
+
+  if (choiceNum >= 1 && choiceNum <= presets.length) {
+    // ── Preset path ──────────────────────────────────────────────────────────
+    entry = await applyPreset(presets[choiceNum - 1]);
   } else {
-    console.log(`[wizard] Chrome CDP OK (${CDP_URL})`);
-  }
+    // ── Custom (auto-detect) path ─────────────────────────────────────────────
+    console.log("\nCustom mode: requires Chrome with CDP running and Ollama with qwen2.5:7b\n");
+
+    // Check Ollama
+    const ollamaCheck = await httpGet(`${OLLAMA_URL}/api/tags`).catch(() => null);
+    if (!ollamaCheck || ollamaCheck.status !== 200) {
+      console.error(`[wizard] ERROR: Ollama not reachable at ${OLLAMA_URL}`);
+      console.error("  Start it with: ollama serve");
+      process.exit(1);
+    }
+    console.log(`[wizard] Ollama OK (${OLLAMA_URL})`);
+
+    // Check CDP
+    const cdpCheck = await httpGet(`${CDP_URL}/json`).catch(() => null);
+    const cdpOk = cdpCheck && cdpCheck.status === 200;
+    if (!cdpOk) {
+      console.warn(`[wizard] WARNING: CDP not reachable at ${CDP_URL}`);
+      console.warn("  Selector detection requires Chrome running.");
+      console.warn("  You can still add a resource manually and fill selectors yourself.\n");
+    } else {
+      console.log(`[wizard] Chrome CDP OK (${CDP_URL})`);
+    }
 
   const targetUrl = (await ask("\nURL to monitor (e.g. https://news.ycombinator.com): ")).trim();
   if (!targetUrl.startsWith("http")) {
@@ -327,20 +402,21 @@ function saveResources(cfg) {
     }
   }
 
-  const name        = (await ask("\nResource name (e.g. hackernews, reddit-r-finance): ")).trim().replace(/\s+/g, "-");
-  const description = (await ask("Description (one line): ")).trim();
-  const scrapeEvery = (await ask("Scrape interval in seconds [600]: ")).trim() || "600";
+    const name        = (await ask("\nResource name (e.g. hackernews, reddit-r-finance): ")).trim().replace(/\s+/g, "-");
+    const description = (await ask("Description (one line): ")).trim();
+    const scrapeEvery = (await ask("Scrape interval in seconds [600]: ")).trim() || "600";
 
-  const entry = {
-    name,
-    type:            "web",
-    enabled:         true,
-    url:             targetUrl,
-    description:     description || targetUrl,
-    scrape_every:    parseInt(scrapeEvery, 10),
-    selectors,
-    scraper:         "scraper/collect_web.js",
-  };
+    entry = {
+      name,
+      type:         "web",
+      enabled:      true,
+      url:          targetUrl,
+      description:  description || targetUrl,
+      scrape_every: parseInt(scrapeEvery, 10),
+      selectors,
+      scraper:      "scraper/collect_web.js",
+    };
+  } // end custom path
 
   console.log("\n[wizard] Final resource config:");
   console.log(JSON.stringify(entry, null, 2));
@@ -353,12 +429,11 @@ function saveResources(cfg) {
   }
 
   const cfg = loadResources();
-  // Remove existing entry with same name
-  cfg.resources = cfg.resources.filter((r) => r.name !== name);
+  cfg.resources = cfg.resources.filter((r) => r.name !== entry.name);
   cfg.resources.push(entry);
   saveResources(cfg);
 
-  console.log(`\n[wizard] Saved. Resource "${name}" is now active.`);
+  console.log(`\n[wizard] Saved. Resource "${entry.name}" is now active.`);
   console.log("The agent will monitor this source on the next scrape cycle.");
   console.log("Scraper: scraper/collect_web.js\n");
 

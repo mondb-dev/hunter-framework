@@ -1,0 +1,17 @@
+{
+  "name": "medium",
+  "type": "web",
+  "url": "https://medium.com/tag/YOUR_TAG",
+  "description": "Medium tag feed — long-form articles on a topic",
+  "cdp_required": false,
+  "scrape_every": 3600,
+  "selectors": {
+    "item": "article",
+    "title": "h2",
+    "body": "p",
+    "author": "a[data-testid='authorName']",
+    "timestamp": "span[data-testid='storyPublishDate']",
+    "link": "a[data-testid='internal-link']"
+  },
+  "notes": "Replace YOUR_TAG with topic slug (e.g. artificial-intelligence, finance, climate-change). Public articles visible without login. Medium may require CDP for some tag pages."
+}
