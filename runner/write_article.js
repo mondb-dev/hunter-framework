@@ -64,7 +64,7 @@ async function callGemini(prompt) {
   const model = "gemini-2.5-flash";
   const body = JSON.stringify({
     contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.7, maxOutputTokens: 2000 },
+    generationConfig: { temperature: 0.7, maxOutputTokens: 4000 },
   });
 
   return new Promise((resolve, reject) => {
@@ -208,7 +208,7 @@ Output ONLY the article. No preamble, no "here is your article", no meta-comment
 
   // Save to articles/ directory with frontmatter (for website)
   if (!fs.existsSync(ARTICLES_DIR)) fs.mkdirSync(ARTICLES_DIR, { recursive: true });
-  const frontmatter = `---\ndate: ${today}\ntitle: "${title.replace(/"/g, '\\"')}"\naxis: "${(axis.label || "").replace(/"/g, '\\"')}"\n---\n\n`;
+  const frontmatter = `---\ndate: "${today}"\ntitle: "${title.replace(/"/g, '\\"')}"\naxis: "${(axis.label || "").replace(/"/g, '\\"')}"\n---\n\n`;
   fs.writeFileSync(path.join(ARTICLES_DIR, `${today}.md`), frontmatter + article);
 
   // Save state

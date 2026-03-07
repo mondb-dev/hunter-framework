@@ -14,21 +14,31 @@
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# ── Singleton guard — kill any prior runner before starting ───────────────────
+# ── Singleton guard — atomic lock directory (mkdir is POSIX-atomic) ───────────
+# mkdir succeeds only once even under concurrent starts, preventing duplicate runners.
+LOCKDIR="$PROJECT_ROOT/runner/run.lock"
 PIDFILE="$PROJECT_ROOT/runner/run.pid"
-if [ -f "$PIDFILE" ]; then
-  OLD_PID=$(cat "$PIDFILE" 2>/dev/null || echo "")
+
+if mkdir "$LOCKDIR" 2>/dev/null; then
+  echo $$ > "$LOCKDIR/pid"
+else
+  OLD_PID=$(cat "$LOCKDIR/pid" 2>/dev/null || echo "")
   if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-    echo "[run] killing prior runner (pid $OLD_PID)..."
-    kill "$OLD_PID" 2>/dev/null
-    sleep 2
-    kill -9 "$OLD_PID" 2>/dev/null || true
+    echo "[run] Another instance is already running (pid $OLD_PID). Exiting."
+    exit 1
   fi
+  # Stale lock (process died without cleanup) — reclaim it
+  echo "[run] Removing stale lock (pid ${OLD_PID:-unknown} is dead)..."
+  rm -rf "$LOCKDIR"
+  mkdir "$LOCKDIR" || { echo "[run] Failed to acquire lock. Exiting."; exit 1; }
+  echo $$ > "$LOCKDIR/pid"
 fi
-# Kill any stale scraper loops left over from prior runner (trap doesn't fire on SIGKILL)
-bash "$PROJECT_ROOT/scraper/stop.sh" 2>/dev/null || true
+# Keep run.pid for external monitoring compatibility
 echo $$ > "$PIDFILE"
-trap 'rm -f "$PIDFILE"' EXIT
+trap 'rm -rf "$LOCKDIR"; rm -f "$PIDFILE"' EXIT
+
+# Kill any stale scraper loops left over from prior runner (trap does not fire on SIGKILL)
+bash "$PROJECT_ROOT/scraper/stop.sh" 2>/dev/null || true
 
 # ── Load env ──────────────────────────────────────────────────────────────────
 if [ -f "$PROJECT_ROOT/.env" ]; then
@@ -173,7 +183,8 @@ start_browser() {
       # causing the agent to get "tab not found" even though CDP is responding.
       local tab_count
       tab_count=$(curl -sf "http://127.0.0.1:${CDP_PORT}/json/list" 2>/dev/null \
-        | grep -c '"type":"page"' || echo 0)
+        | grep -c '"type":"page"' 2>/dev/null)
+      tab_count=${tab_count:-0}
       if [ "$tab_count" -eq 0 ]; then
         echo "[run] no page tabs found — opening x.com tab via CDP"
         curl -sf -X PUT "http://127.0.0.1:${CDP_PORT}/json/new?https://x.com" \
@@ -249,7 +260,20 @@ clean_stale_locks() {
   [ "$cleaned" -gt 0 ] && echo "[run] cleaned $cleaned stale lock(s)"
 }
 
+# Prevent macOS from sleeping while the runner is active.
+# -s = prevent system sleep, -d = prevent display sleep.
+caffeinate -sd -w $$ &
+CAFFEINATE_PID=$!
+echo "[run] caffeinate started (PID=$CAFFEINATE_PID) — Mac sleep disabled"
+
 while true; do
+  # ── Pause sentinel ────────────────────────────────────────────────────────
+  if [ -f "$PROJECT_ROOT/runner/PAUSE" ]; then
+    echo "[run] PAUSED (runner/PAUSE exists) — sleeping 60s. Remove file to resume."
+    sleep 60
+    continue
+  fi
+
   CYCLE=$((CYCLE + 1))
   TODAY=$(date +%Y-%m-%d)
   NOW=$(date +%H:%M)
@@ -334,8 +358,8 @@ while true; do
   if [ "$CYCLE_TYPE" = "TWEET" ] || [ "$CYCLE_TYPE" = "QUOTE" ]; then
     reset_session x-hunter-tweet  # always flush tweet agent session
   fi
-  # ensure_browser only needed for TWEET (runner posts via CDP, not openclaw browser tool)
-  if [ "$CYCLE_TYPE" = "TWEET" ]; then
+  # ensure_browser needed for TWEET and QUOTE — both post via CDP (post_tweet.js / post_quote.js)
+  if [ "$CYCLE_TYPE" = "TWEET" ] || [ "$CYCLE_TYPE" = "QUOTE" ]; then
     ensure_browser
   fi
 
@@ -345,8 +369,13 @@ while true; do
     reset_session x-hunter
     restart_gateway
     start_browser
-    sleep 15  # browser control service needs ~15s after LaunchAgent restart
-    check_browser && echo "[run] browser healthy after reset" || echo "[run] WARNING: browser still not ready after reset"
+    sleep 20  # browser control service needs ~15-20s after LaunchAgent restart
+    if check_browser; then
+      echo "[run] browser healthy after reset"
+    else
+      echo "[run] WARNING: browser not ready after reset — downgrading TWEET/QUOTE to BROWSE"
+      CYCLE_TYPE="BROWSE"
+    fi
     echo "[run] x-hunter session + gateway restarted (context flush cycle $CYCLE)"
   fi
 
@@ -423,10 +452,16 @@ FIRSTMSG
     READING_CYCLE=$CYCLE node "$PROJECT_ROOT/runner/reading_queue.js" \
       >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
 
+    # Auto deep-dive detector: every 6 cycles, find recurring accounts worth profiling
+    if [ $(( CYCLE % 6 )) -eq 0 ]; then
+      READING_CYCLE=$CYCLE node "$PROJECT_ROOT/runner/deep_dive_detector.js" \
+        >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+    fi
+
     NEXT_TWEET=$(( (CYCLE / TWEET_EVERY + 1) * TWEET_EVERY ))
 
     # Pre-fetch curiosity search URL in browser (non-blocking — page ready when agent starts)
-    node "$PROJECT_ROOT/runner/prefetch_url.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+    PREFETCH_CYCLE=$CYCLE node "$PROJECT_ROOT/runner/prefetch_url.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
 
     # Pre-load files into shell vars — agent skips read tool calls, goes straight to action
     # Backticks escaped to prevent accidental shell execution in heredoc expansion
@@ -446,10 +481,30 @@ FIRSTMSG
       _READING_CONTEXT=$(grep "^CONTEXT:" "$PROJECT_ROOT/state/reading_url.txt" 2>/dev/null | sed 's/^CONTEXT: //' | sed "s/\`/'/g")
     fi
     if [ -n "$_READING_URL" ]; then
-      _READING_BLOCK="${_READING_FROM} recommended a link. Navigate to it as your FIRST task:
+      # Detect profile deep dive vs article/content link
+      if echo "$_READING_URL" | grep -qE "^https://x\.com/[A-Za-z0-9_]+/?$"; then
+        # Profile URL — richer deep dive instructions
+        _PROFILE_HANDLE=$(echo "$_READING_URL" | sed 's|https://x.com/||;s|/||g')
+        _READING_BLOCK="${_READING_FROM} asked you to learn about @${_PROFILE_HANDLE}. DEEP DIVE — this is your primary task this cycle:
+  URL: ${_READING_URL}
+  Context: ${_READING_CONTEXT}
+
+  Do all of the following:
+  1. Navigate to their profile. Read their pinned tweet and bio.
+  2. Scroll their timeline — read at least 8 recent tweets. Note their main positions,
+     recurring themes, and any tensions or contradictions.
+  3. Check if their views connect to any of your current belief axes. Note evidence.
+  4. Search for '@${_PROFILE_HANDLE}' to see how others engage with them (optional if time allows).
+  5. Write a dedicated section in browse_notes.md: '## Deep Dive: @${_PROFILE_HANDLE}'
+     Summarise what you learned and whether it shifted any of your beliefs."
+      else
+        # Article / content URL
+        _READING_BLOCK="${_READING_FROM} recommended a link. Navigate to it as your FIRST task:
   ${_READING_URL}
   Context: ${_READING_CONTEXT}
-  Read it. Note key claims in browse_notes.md. Integrate into belief notes."
+  Read it carefully. Note key claims, evidence quality, and any tensions with your current axes.
+  Write findings in browse_notes.md under '## Reading: ${_READING_URL}'"
+      fi
     else
       _READING_BLOCK="(no reading queue item this cycle)"
     fi
@@ -469,7 +524,7 @@ FIRSTMSG
     # Journal task: only if no journal file exists for this hour yet
     _BROWSE_JOURNAL_PATH="$PROJECT_ROOT/journals/${TODAY}_${HOUR}.html"
     if [ -f "$_BROWSE_JOURNAL_PATH" ]; then
-      _JOURNAL_TASK="journals/${TODAY}_${HOUR}.html already exists — skip this task."
+      _JOURNAL_TASK="journals/${TODAY}_${HOUR}.html ALREADY EXISTS. DO NOT write or overwrite this file under any circumstances — it has been permanently archived to Arweave and cannot be changed."
     else
       _JOURNAL_TASK="Write journals/${TODAY}_${HOUR}.html now.
    Brief observation log for this browse cycle — 150-200 words.
@@ -511,11 +566,12 @@ $_READING_BLOCK
 ─────────────────────────────────────────────────────────────────────────
 
 Tasks (in order):
-0. READING QUEUE: If there is a reading queue URL above (not "no reading queue item"),
-   navigate to it FIRST. Read it carefully. Note key claims in browse_notes.md.
-   Then proceed with the tasks below.
-1. CURIOSITY: If the directive above has an ACTIVE SEARCH URL and you have not searched
-   it this directive window, navigate to it now and read top 3-5 posts.
+0. DEEP DIVE (highest priority): If there is a reading queue item above, follow
+   those instructions completely before anything else. A deep dive on a profile or link
+   takes the full cycle — skip task 1 (curiosity search) if you did a deep dive.
+1. CURIOSITY: If NO deep dive this cycle and the directive above has an ACTIVE SEARCH URL,
+   navigate to it now and read top 3-5 posts. Each cycle in the window searches a
+   different angle — check which SEARCH_URL_N is preloaded in your browser.
    For ALL browse cycles while the directive is active: follow the AMBIENT FOCUS —
    tag relevant browse_notes entries with [CURIOSITY: <axis_or_topic_id>].
 2. Identify the 3-5 most interesting tensions or signals from TRENDING clusters
@@ -568,15 +624,17 @@ BROWSEMSG
     # If agent crashed without writing a journal, retry once
     _JOURNAL_AFTER=$(git -C "$PROJECT_ROOT" status --porcelain -- "journals/${TODAY}_${HOUR}.html" 2>/dev/null | wc -l | tr -d ' ')
     if [ "$_JOURNAL_AFTER" = "$_JOURNAL_BEFORE" ] && [ "$_JOURNAL_BEFORE" = "0" ]; then
-      echo "[run] browse journal missing after agent run — retrying once"
+      echo "[run] browse journal missing after agent run — retrying once (no thinking)"
       sleep 5
       _gw_before=$(wc -l < "$GATEWAY_ERR_LOG" 2>/dev/null || echo 0)
       agent_run --agent x-hunter \
         --message "$AGENT_MSG" \
-        --thinking low \
         --verbose on
       check_and_fix_gateway_timeout "$_gw_before"
     fi
+
+    # ── Close excess Chrome tabs after browse agent (prevents memory accumulation) ─
+    node "$PROJECT_ROOT/runner/cleanup_tabs.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
 
     # ── Mark reading queue item as done (agent has read it) ───────────────
     if [ -s "$PROJECT_ROOT/state/reading_url.txt" ]; then
@@ -603,6 +661,11 @@ BROWSEMSG
 
     # ── Moltbook heartbeat: check notifications, upvote feed content ─────────
     node "$PROJECT_ROOT/runner/moltbook.js" --heartbeat >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+
+    # ── Retry pending checkpoint post if rate limit has cleared ──────────
+    if [ -f "$PROJECT_ROOT/state/checkpoint_pending" ]; then
+      node "$PROJECT_ROOT/runner/moltbook.js" --post-checkpoint >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+    fi
 
     # ── Process pending replies after each browse cycle ───────────────────
     node "$PROJECT_ROOT/scraper/reply.js" 2>&1 || true
@@ -654,6 +717,7 @@ QUOTEMSG
     # ── Post quote-tweet via CDP (runner handles, no browser tool needed) ──────
     if [ -f "$PROJECT_ROOT/state/quote_draft.txt" ]; then
       echo "[run] Posting quote-tweet via CDP..."
+      sleep 3  # give openclaw gateway time to release browser WS before CDP connect
       node "$PROJECT_ROOT/runner/post_quote.js" 2>&1
       QUOTE_URL=$(cat "$PROJECT_ROOT/state/quote_result.txt" 2>/dev/null | tr -d '\n')
       # Runner owns the posts_log entry — agent no longer writes it (avoids malformed JSON tool calls)
@@ -692,8 +756,7 @@ QUOTEMSG
     # Coherence critique of the quote tweet
     node "$PROJECT_ROOT/runner/critique.js" --quote --cycle "$CYCLE" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
 
-    # ── Moltbook: cross-post quote commentary ───────────────────────────────
-    node "$PROJECT_ROOT/runner/moltbook.js" --post-quote >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+    # (Moltbook: quote cross-posting removed — Moltbook receives articles only)
 
   # ── Tweet cycle: synthesize, journal, tweet, push ─────────────────────────
   else
@@ -737,6 +800,14 @@ QUOTEMSG
       } catch(e){ console.log('  (could not read ontology.json: '+e.message+')'); }
     " 2>/dev/null || echo "  (none yet)")
 
+    # Journal task for tweet cycle: hard guard if file already exists
+    _TWEET_JOURNAL_PATH="$PROJECT_ROOT/journals/${TODAY}_${HOUR}.html"
+    if [ -f "$_TWEET_JOURNAL_PATH" ]; then
+      _TWEET_JOURNAL_TASK="journals/${TODAY}_${HOUR}.html ALREADY EXISTS. DO NOT write or overwrite this file — it has been permanently archived to Arweave."
+    else
+      _TWEET_JOURNAL_TASK="Write journals/${TODAY}_${HOUR}.html"
+    fi
+
     AGENT_MSG=$(cat <<TWEETMSG
 Today is $TODAY $NOW. Tweet cycle $CYCLE -- FILE-ONLY. No browser tool at any point.
 
@@ -754,7 +825,7 @@ $_DISCOURSE_DIGEST_TWEET
 
 Tasks (in order, no browser):
 1. Synthesize: the single clearest insight, tension, or question from this window.
-2. Write journals/${TODAY}_${HOUR}.html
+2. $_TWEET_JOURNAL_TASK
 3. Draft tweet: one sentence, honest and direct.
    Add journal URL on new line: https://sebastianhunter.fun/journal/${TODAY}/${HOUR}
    Total <= 280 chars. Self-check (AGENTS.md 13.3) -- write SKIP if not genuine.
@@ -784,13 +855,15 @@ TWEETMSG
       --verbose on
     # If agent crashed without writing tweet_draft.txt, retry once
     if [ ! -f "$PROJECT_ROOT/state/tweet_draft.txt" ]; then
-      echo "[run] tweet_draft.txt missing after agent run — retrying once"
+      echo "[run] tweet_draft.txt missing after agent run — retrying once (no thinking)"
       sleep 5
       agent_run --agent x-hunter-tweet \
         --message "$AGENT_MSG" \
-        --thinking low \
         --verbose on
     fi
+
+    # ── Close excess Chrome tabs after tweet agent ────────────────────────
+    node "$PROJECT_ROOT/runner/cleanup_tabs.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
 
     # ── Merge ontology delta written by the tweet agent ───────────────────
     node "$PROJECT_ROOT/runner/apply_ontology_delta.js" 2>&1 || true
@@ -843,7 +916,7 @@ TWEETMSG
     done
 
     # ── Git commit and push ─────────────────────────────────────────────────
-    git -C "$PROJECT_ROOT" add journals/ checkpoints/ state/ 2>/dev/null || true
+    git -C "$PROJECT_ROOT" add journals/ checkpoints/ state/ articles/ daily/ 2>/dev/null || true
     git -C "$PROJECT_ROOT" commit -m "cycle ${CYCLE}: ${TODAY} ${NOW}" 2>/dev/null || true
     git -C "$PROJECT_ROOT" push origin main 2>/dev/null || true
     echo "[run] git push done"
@@ -851,14 +924,11 @@ TWEETMSG
     # Archive new journals/checkpoints to Irys + local memory index
     node "$PROJECT_ROOT/runner/archive.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
 
-    # ── Moltbook: cross-post tweet content — runs after archive.js so Arweave tx is available ──
-    node "$PROJECT_ROOT/runner/moltbook.js" --post >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
-
     # Watchdog: verify latest journal committed, pushed, and on Arweave
     CYCLE_TYPE=JOURNAL node "$PROJECT_ROOT/runner/watchdog.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
 
-    # Daily maintenance (every 24h = 72 cycles)
-    if [ $(( CYCLE % (TWEET_EVERY * 12) )) -eq 0 ]; then
+    # Article maintenance (every 12h = 36 cycles)
+    if [ $(( CYCLE % (TWEET_EVERY * 6) )) -eq 0 ]; then
       # ── Daily belief report ──────────────────────────────────────────────────
       node "$PROJECT_ROOT/runner/generate_daily_report.js" >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
       # ── Daily article: write from journals + beliefs, post to Moltbook ───────
@@ -920,5 +990,15 @@ TWEETMSG
     sleep "$WAIT"
   else
     echo "[run] Cycle $CYCLE ($CYCLE_TYPE) done in ${ELAPSED}s. Starting next cycle immediately."
+    # Cycle ran far longer than expected — Mac likely woke from sleep.
+    # Force a browser restart so the next cycle gets a fresh connection.
+    if [ "$ELAPSED" -gt $(( BROWSE_INTERVAL * 2 )) ]; then
+      echo "[run] post-sleep detected (elapsed=${ELAPSED}s) — restarting browser..."
+      openclaw browser --browser-profile x-hunter stop >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+      sleep 3
+      openclaw browser --browser-profile x-hunter start >> "$PROJECT_ROOT/runner/runner.log" 2>&1 || true
+      sleep 10
+      echo "[run] browser restarted after sleep wake"
+    fi
   fi
 done

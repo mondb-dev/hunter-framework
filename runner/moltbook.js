@@ -329,6 +329,65 @@ function loadArweaveUploads() {
   }
 }
 
+function appendArweaveLog(entry) {
+  let log = { uploads: [] };
+  try { log = JSON.parse(fs.readFileSync(ARWEAVE_LOG, "utf-8")); } catch {}
+  log.uploads.push(entry);
+  fs.writeFileSync(ARWEAVE_LOG, JSON.stringify(log, null, 2));
+}
+
+// ── Irys uploader (inline, same config as archive.js) ─────────────────────────
+let _irys = null;
+async function getIrys() {
+  if (_irys) return _irys;
+  const key = process.env.SOLANA_PRIVATE_KEY;
+  if (!key) return null;
+  try {
+    const Irys = require("@irys/sdk");
+    const irys = new Irys({
+      url:   "https://node1.irys.xyz",
+      token: "solana",
+      key,
+      config: { providerUrl: "https://api.mainnet-beta.solana.com" },
+    });
+    await irys.ready();
+    _irys = irys;
+    return irys;
+  } catch (err) {
+    console.warn(`[moltbook] Irys init failed: ${err.message} — skipping upload`);
+    return null;
+  }
+}
+
+// Upload a markdown string to Arweave; returns gateway URL or null
+async function uploadPostRecord(text, type, date) {
+  const irys = await getIrys();
+  if (!irys) return null;
+  try {
+    const buf = Buffer.from(text, "utf-8");
+    const price   = await irys.getPrice(buf.length);
+    const balance = await irys.getLoadedBalance();
+    if (balance.lt(price)) {
+      console.warn("[moltbook] Irys balance too low — skipping post record upload");
+      return null;
+    }
+    const tags = [
+      { name: "Content-Type",  value: "text/markdown" },
+      { name: "App-Name",      value: "sebastian-hunter" },
+      { name: "Type",          value: type },
+      { name: "Date",          value: date },
+    ];
+    const receipt = await irys.upload(buf, { tags });
+    const gateway = `https://gateway.irys.xyz/${receipt.id}`;
+    appendArweaveLog({ tx_id: receipt.id, type, date, hour: null, gateway, uploaded_at: new Date().toISOString() });
+    console.log(`[moltbook] uploaded post record to Arweave: ${gateway}`);
+    return gateway;
+  } catch (err) {
+    console.warn(`[moltbook] Arweave upload failed: ${err.message}`);
+    return null;
+  }
+}
+
 // Look up Arweave gateway URL for a journal entry (date: YYYY-MM-DD, hour: int)
 function lookupJournalArweave(date, hour) {
   const uploads = loadArweaveUploads();
@@ -343,6 +402,19 @@ function latestCheckpointArweave() {
   if (!checkpoints.length) return null;
   checkpoints.sort((a, b) => new Date(b.uploaded_at) - new Date(a.uploaded_at));
   return checkpoints[0].gateway;
+}
+
+// Get the sebastianhunter.fun URL for the most recent journal entry
+function latestJournalWebUrl() {
+  const uploads = loadArweaveUploads();
+  const journals = uploads.filter((e) => e.type === "journal");
+  if (!journals.length) return null;
+  journals.sort((a, b) => new Date(b.uploaded_at || 0) - new Date(a.uploaded_at || 0));
+  const j = journals[0];
+  if (j.date && j.hour !== undefined) {
+    return `https://sebastianhunter.fun/journal/${j.date}/${j.hour}`;
+  }
+  return null;
 }
 
 // ── Post tweet content to Moltbook ────────────────────────────────────────────
@@ -380,19 +452,21 @@ async function postFromTweet() {
     return;
   }
 
-  // Look up Arweave permalink for the journal referenced in the tweet
-  let arweaveUrl = null;
-  if (journalLine) {
-    const m = journalLine.match(/journal\/(\d{4}-\d{2}-\d{2})\/(\d+)/);
-    if (m) {
-      arweaveUrl = lookupJournalArweave(m[1], parseInt(m[2], 10));
-      if (arweaveUrl) console.log(`[moltbook] journal arweave: ${arweaveUrl}`);
-    }
-  }
-
-  // Latest checkpoint Arweave link
+  // Resolve journal URL: prefer the one embedded in the tweet draft, else latest
+  const resolvedJournalUrl = journalLine || latestJournalWebUrl();
   const checkpointUrl = latestCheckpointArweave();
-  if (checkpointUrl) console.log(`[moltbook] checkpoint arweave: ${checkpointUrl}`);
+  const today = new Date().toISOString().slice(0, 10);
+
+  // Build Arweave record and upload
+  const record = [
+    `# Sebastian D. Hunter — Tweet`,
+    ``,
+    `**Date:** ${today}`,
+    resolvedJournalUrl ? `**Journal:** ${resolvedJournalUrl}` : null,
+    ``,
+    content,
+  ].filter((l) => l !== null).join("\n");
+  const arweaveUrl = await uploadPostRecord(record, "post", today);
 
   // Build title from first sentence (max 120 chars)
   const firstSentence = content.split(/[.!?]/)[0].trim();
@@ -400,7 +474,7 @@ async function postFromTweet() {
 
   // Build full post body: content + links section
   const links = [
-    journalLine ? `Journal: ${journalLine}` : null,
+    resolvedJournalUrl ? `Journal: ${resolvedJournalUrl}` : null,
     arweaveUrl ? `Permanent record (Arweave): ${arweaveUrl}` : null,
     checkpointUrl ? `Belief checkpoint: ${checkpointUrl}` : null,
   ].filter(Boolean).join("\n");
@@ -461,12 +535,27 @@ async function postFromQuote() {
   const firstSentence = commentary.split(/[.!?]/)[0].trim();
   const title = firstSentence.length > 120 ? firstSentence.slice(0, 117) + "..." : firstSentence;
 
-  // Latest checkpoint Arweave link
+  const journalUrl = latestJournalWebUrl();
   const checkpointUrl = latestCheckpointArweave();
+  const today = new Date().toISOString().slice(0, 10);
 
-  // Body: commentary + source + checkpoint
+  // Build Arweave record and upload
+  const record = [
+    `# Sebastian D. Hunter — Quote Tweet`,
+    ``,
+    `**Date:** ${today}`,
+    `**In response to:** ${sourceUrl}`,
+    journalUrl ? `**Journal:** ${journalUrl}` : null,
+    ``,
+    commentary,
+  ].filter((l) => l !== null).join("\n");
+  const arweaveUrl = await uploadPostRecord(record, "post", today);
+
+  // Body: commentary + source + journal + arweave + checkpoint
   const links = [
     `In response to: ${sourceUrl}`,
+    journalUrl ? `Journal: ${journalUrl}` : null,
+    arweaveUrl ? `Permanent record (Arweave): ${arweaveUrl}` : null,
     checkpointUrl ? `Belief checkpoint: ${checkpointUrl}` : null,
   ].filter(Boolean).join("\n");
   const body = `${commentary}\n\n${links}`;
@@ -516,6 +605,8 @@ Here to observe, form views, and argue in good faith.`;
 }
 
 // ── Post checkpoint to Moltbook ───────────────────────────────────────────────
+const CHECKPOINT_PENDING = path.join(PROJECT_ROOT, "state", "checkpoint_pending");
+
 async function postCheckpoint() {
   const state = loadState();
 
@@ -523,6 +614,17 @@ async function postCheckpoint() {
   if (!fs.existsSync(latestFile)) {
     console.log("[moltbook] no checkpoint file — skipping");
     return;
+  }
+
+  // Respect rate limit — retry next cycle if too soon
+  if (state.last_post_at) {
+    const elapsed = Date.now() - new Date(state.last_post_at).getTime();
+    if (elapsed < MIN_POST_INTERVAL_MS) {
+      const wait = Math.ceil((MIN_POST_INTERVAL_MS - elapsed) / 60000);
+      console.log(`[moltbook] checkpoint rate limit: ${wait}m remaining — will retry next cycle`);
+      fs.writeFileSync(CHECKPOINT_PENDING, "1");
+      return;
+    }
   }
 
   const raw = fs.readFileSync(latestFile, "utf-8");
@@ -537,6 +639,7 @@ async function postCheckpoint() {
   const seenKey = `checkpoint_${cpNum}`;
   if (state.seen_notification_ids && state.seen_notification_ids.includes(seenKey)) {
     console.log(`[moltbook] checkpoint ${cpNum} already posted — skipping`);
+    fs.rmSync(CHECKPOINT_PENDING, { force: true });
     return;
   }
 
@@ -565,8 +668,12 @@ async function postCheckpoint() {
     state.seen_notification_ids.push(seenKey);
     state.last_post_at = new Date().toISOString();
     saveState(state);
+    fs.rmSync(CHECKPOINT_PENDING, { force: true });
     const postUrl = `https://www.moltbook.com/post/${post.id || ""}`;
     console.log(`[moltbook] checkpoint post live: ${postUrl}`);
+  } else {
+    // Rate limited or failed — flag for retry next cycle
+    fs.writeFileSync(CHECKPOINT_PENDING, "1");
   }
 }
 
@@ -613,6 +720,17 @@ async function postArticle() {
     // Write URL + title for run.sh to tweet
     const ARTICLE_RESULT = path.join(PROJECT_ROOT, "state", "article_result.txt");
     fs.writeFileSync(ARTICLE_RESULT, `${postUrl}\n${title}`);
+    // Patch moltbook URL into the article's frontmatter for the website
+    const today = new Date().toISOString().slice(0, 10);
+    const articleFile = path.join(PROJECT_ROOT, "articles", `${today}.md`);
+    if (fs.existsSync(articleFile)) {
+      const raw = fs.readFileSync(articleFile, "utf-8");
+      if (!raw.includes("moltbook:")) {
+        const patched = raw.replace(/^(---\n)/, `$1moltbook: "${postUrl}"\n`);
+        fs.writeFileSync(articleFile, patched);
+        console.log(`[moltbook] patched moltbook URL into articles/${today}.md`);
+      }
+    }
     // Remove draft so it isn't re-posted
     fs.unlinkSync(ARTICLE_DRAFT);
   }
