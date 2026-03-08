@@ -6,6 +6,8 @@ a confidence score, grounded in cited evidence, and permanently recorded on Arwe
 
 **Live reference implementation:** [@SebastianHunts](https://x.com/sebastianhunts) · [sebastianhunter.fun](https://sebastianhunter.fun)
 
+**Docs:** [About](docs/ABOUT.md) · [Installation](docs/INSTALL.md) · [Architecture](docs/ARCHITECTURE.md)
+
 ---
 
 ## What it does
