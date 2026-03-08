@@ -12,12 +12,16 @@ export interface Article {
   axis: string;
   content: string;
   contentHtml: string;
+  previewHtml: string;   // first ~150 words for paywall preview
   arweaveUrl?: string;
   moltbookUrl?: string;
+  gated: boolean;        // true when X402_ENABLED=true
 }
 
 const ARTICLES_DIR  = path.join(DATA_ROOT, "articles");
 const ARWEAVE_LOG   = path.join(DATA_ROOT, "state", "arweave_log.json");
+
+const GATED = process.env.X402_ENABLED === "true";
 
 function coerceDate(d: unknown, fallback: string): string {
   if (!d) return fallback;
@@ -36,6 +40,14 @@ function buildArweaveIndex(): Map<string, string> {
     }
   } catch { /* no log yet */ }
   return index;
+}
+
+/** Truncate markdown to approximately `wordLimit` words before converting to HTML. */
+async function buildPreviewHtml(content: string, wordLimit = 150): Promise<string> {
+  const words = content.split(/\s+/);
+  const truncated = words.slice(0, wordLimit).join(" ") + (words.length > wordLimit ? " …" : "");
+  const processed = await remark().use(remarkHtml).process(truncated);
+  return processed.toString();
 }
 
 export function getAllArticles(): Article[] {
@@ -59,8 +71,10 @@ export function getAllArticles(): Article[] {
         axis: data.axis ?? "",
         content,
         contentHtml: "",
+        previewHtml: "",
         arweaveUrl: arweave.get(date),
         moltbookUrl: data.moltbook ?? undefined,
+        gated: GATED,
       };
     });
 }
@@ -72,8 +86,12 @@ export async function getArticleBySlug(slug: string): Promise<Article | null> {
   const arweave = buildArweaveIndex();
   const raw = fs.readFileSync(filePath, "utf-8");
   const { data, content } = matter(raw);
-  const processed = await remark().use(remarkHtml).process(content);
   const date = coerceDate(data.date, slug);
+
+  const [processed, preview] = await Promise.all([
+    remark().use(remarkHtml).process(content),
+    buildPreviewHtml(content),
+  ]);
 
   return {
     slug,
@@ -82,7 +100,9 @@ export async function getArticleBySlug(slug: string): Promise<Article | null> {
     axis: data.axis ?? "",
     content,
     contentHtml: processed.toString(),
+    previewHtml: preview,
     arweaveUrl: arweave.get(date),
     moltbookUrl: data.moltbook ?? undefined,
+    gated: GATED,
   };
 }

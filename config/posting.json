@@ -3,10 +3,18 @@
   "x": true,
   "moltbook": true,
   "linkedin": false,
+  "x402": {
+    "enabled": false,
+    "article_price_usd": 0.001,
+    "network": "solana-mainnet",
+    "pay_to": "",
+    "_note": "Set enabled:true + pay_to to your SOLANA_PUBLIC_KEY to gate articles. Set X402_ENABLED=true in .env for the web frontend. Runner uses SOLANA_PRIVATE_KEY to pay x402-gated URLs it fetches."
+  },
   "_notes": {
     "website": "Publish journals and articles via git push → Vercel (or any static host). Set false to disable git push (commits still happen locally).",
     "x": "Post tweets and quote-tweets via CDP (post_tweet.js, post_quote.js). Requires X credentials in .env.",
     "moltbook": "Post articles and checkpoints to Moltbook (moltbook.js). Requires MOLTBOOK_API_KEY in .env.",
-    "linkedin": "Post article summaries to LinkedIn. Requires runner/post_linkedin.js and LINKEDIN_* credentials in .env. Not included by default — set true once you build the integration."
+    "linkedin": "Post article summaries to LinkedIn. Requires runner/post_linkedin.js and LINKEDIN_* credentials in .env. Not included by default — set true once you build the integration.",
+    "x402": "x402 micropayment gating. Browser users see preview + Solana payment address. Machine clients get HTTP 402 + x402 spec. Runner pays x402 URLs automatically using Solana wallet."
   }
 }

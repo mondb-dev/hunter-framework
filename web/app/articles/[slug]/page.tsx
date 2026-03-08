@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { getAllArticles, getArticleBySlug } from "@/lib/readArticles";
+import Paywall from "@/components/Paywall";
 
 export async function generateStaticParams() {
   const articles = getAllArticles();
@@ -10,6 +11,10 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
   const { slug } = await params;
   const article = await getArticleBySlug(slug);
   if (!article) notFound();
+
+  const priceUsd    = process.env.X402_ARTICLE_PRICE_USD ?? "0.001";
+  const payToSolana = process.env.SOLANA_PUBLIC_KEY ?? process.env.PAYMENT_ADDRESS ?? "";
+  const articleUrl  = `${process.env.NEXT_PUBLIC_BASE_URL ?? ""}/articles/${slug}`;
 
   return (
     <>
@@ -34,13 +39,25 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
               permanent record on Arweave →
             </a>
           )}
+          {article.gated && (
+            <span style={{ color: "var(--muted)" }}>x402 · ${priceUsd} USD</span>
+          )}
         </div>
       </div>
 
-      <div
-        className="prose"
-        dangerouslySetInnerHTML={{ __html: article.contentHtml }}
-      />
+      {article.gated ? (
+        <Paywall
+          preview={article.previewHtml}
+          priceUsd={`$${priceUsd}`}
+          payToSolana={payToSolana}
+          articleUrl={articleUrl}
+        />
+      ) : (
+        <div
+          className="prose"
+          dangerouslySetInnerHTML={{ __html: article.contentHtml }}
+        />
+      )}
     </>
   );
 }
