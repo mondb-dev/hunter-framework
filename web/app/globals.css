@@ -1,0 +1,315 @@
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #08090a;
+  --surface: #111214;
+  --border: #1e2022;
+  --text: #e8eaed;
+  --muted: #8b99aa;
+  --accent: #3b82f6;
+  --amber: #f59e0b;
+  --font:      var(--font-mono, "IBM Plex Mono", "Fira Code", monospace);
+  --font-prose: var(--font-sans, "Inter", system-ui, -apple-system, sans-serif);
+}
+
+html, body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: 15px; line-height: 1.7; }
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* ── Layout ── */
+/* No z-index on shell — lets crab sit in between layers without being buried */
+.shell { display: grid; grid-template-rows: auto 1fr auto; min-height: 100vh; }
+
+.site-footer {
+  display: flex; align-items: center; gap: 0.75rem;
+  padding: 0.75rem 2rem;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  position: relative; z-index: 5;
+  background: var(--bg);
+}
+.footer-label {
+  color: var(--muted);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 10px;
+}
+.footer-wallet {
+  color: var(--muted);
+  font-family: var(--font);
+  word-break: break-all;
+}
+.footer-wallet:hover { color: var(--text); }
+.footer-x-link { color: var(--muted); text-decoration: none; }
+.footer-x-link:hover { color: var(--text); }
+.footer-sep { color: var(--border); }
+
+/* Nav + main both sit above the crab (z-index 5 > crab z-index 2)
+   Solid backgrounds ensure they visually cover the crab where they overlap  */
+nav {
+  display: flex; align-items: center; gap: 2rem;
+  padding: 1rem 2rem;
+  border-bottom: 1px solid #2a2d30;
+  font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
+  position: relative; z-index: 5;
+  background: #0d0f10;
+}
+nav a { color: #9baab8; }
+nav a:hover { color: var(--text); text-decoration: none; }
+nav .logo { color: var(--text); font-weight: 700; letter-spacing: 0.12em; margin-right: auto; display: flex; align-items: center; gap: 0.6rem; }
+nav .logo:hover { text-decoration: none; color: var(--text); }
+.nav-pfp { width: 24px; height: 24px; image-rendering: pixelated; }
+
+main {
+  padding: 3rem 2rem; max-width: 860px; margin: 0 auto; width: 100%;
+  position: relative; z-index: 5;
+  background: var(--bg);
+}
+
+/* ── Floating crab ── */
+.crab-float-wrap {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;   /* above body bg, below nav/main (z-index 5) */
+  overflow: visible;
+}
+.crab-float {
+  position: absolute;
+  top: 0; left: 0;
+  width: 96px;
+  height: 96px;
+  opacity: 0.72;
+  transform-origin: top left;
+}
+
+/* ── Leg stepping — snappy pixel steps, left/right alternate ── */
+.crab-legs-l { animation: crab-stride 0.42s steps(2, end) infinite; }
+.crab-legs-r { animation: crab-stride 0.42s steps(2, end) infinite; animation-delay: -0.21s; }
+
+@keyframes crab-stride {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-12px); }
+}
+
+/* ── Pincer snap — brief close, left/right offset ── */
+.crab-pincer-l { animation: crab-snap 2.4s linear infinite; }
+.crab-pincer-r { animation: crab-snap 2.4s linear infinite; animation-delay: -1.2s; }
+
+@keyframes crab-snap {
+  0%,  86%  { transform: translateY(0); }
+  87%       { transform: translateY(-12px); }
+  93%       { transform: translateY(-12px); }
+  94%, 100% { transform: translateY(0); }
+}
+
+/* ── Footprint dots — spawned by JS, fade out ── */
+.crab-print-dot {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #c84820;
+  pointer-events: none;
+  animation: print-fade 3.8s ease-out forwards;
+}
+
+@keyframes print-fade {
+  0%   { opacity: 0.5; }
+  25%  { opacity: 0.42; }
+  100% { opacity: 0; }
+}
+
+/* ── Hero particle canvas ── */
+.hero {
+  position: relative;
+  height: 340px;
+  margin-bottom: 3rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.hero-canvas { position: absolute; inset: 0; }
+.hero-label {
+  position: absolute;
+  bottom: 1rem; left: 1.5rem;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* ── Belief state hero ── */
+.belief-hero { padding: 1.5rem 2rem; margin-bottom: 3rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+.belief-hero-header { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 1.25rem; }
+.belief-axes-mini { display: flex; flex-direction: column; gap: 1rem; margin-bottom: 1.25rem; }
+.belief-axis-mini { display: flex; flex-direction: column; gap: 0.4rem; }
+.belief-axis-mini-header { display: flex; justify-content: space-between; align-items: baseline; }
+.belief-axis-mini-label { font-size: 13px; font-weight: 600; }
+.belief-axis-mini-meta { font-size: 11px; color: var(--muted); }
+.belief-mini-track { position: relative; height: 3px; background: var(--border); border-radius: 2px; }
+.belief-mini-fill { position: absolute; top: 0; height: 100%; border-radius: 2px; }
+.belief-mini-tick { position: absolute; left: 50%; top: -2px; width: 1px; height: 7px; background: var(--muted); transform: translateX(-50%); opacity: 0.4; }
+.belief-mini-marker { position: absolute; top: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--text); border: 2px solid var(--surface); transform: translateX(-50%); }
+.belief-hero-link { font-size: 11px; color: var(--muted); text-decoration: none; letter-spacing: 0.05em; }
+.belief-hero-link:hover { color: var(--text); text-decoration: none; }
+
+/* ── Journal index ── */
+.journal-list { display: flex; flex-direction: column; gap: 1px; }
+.journal-item {
+  display: flex; align-items: baseline; gap: 1.5rem;
+  padding: 1.1rem 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+.journal-item:hover .journal-title { color: var(--accent); }
+.journal-item:last-child { border-bottom: none; }
+.journal-day { color: var(--muted); font-size: 12px; min-width: 120px; white-space: nowrap; }
+.journal-title { color: #dde2e8; flex: 1; font-size: 0.95rem; font-family: var(--font-prose); line-height: 1.4; }
+.journal-date { color: var(--muted); font-size: 11px; }
+
+.manifesto-pin {
+  display: flex; align-items: center; gap: 1rem;
+  padding: 1.25rem 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--amber);
+  margin-bottom: 2.5rem;
+  font-size: 13px;
+}
+.manifesto-pin .pin-label { color: var(--amber); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; margin-right: auto; }
+
+/* ── Article / report ── */
+.report-header { margin-bottom: 2.5rem; padding-bottom: 1.5rem; border-bottom: 1px solid var(--border); }
+.report-day { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 0.5rem; }
+.report-title { font-size: 1.4rem; font-weight: 700; }
+
+.prose { max-width: 680px; font-family: var(--font-prose); font-size: 1rem; }
+.prose h1, .prose h2, .prose h3 { margin-top: 2rem; margin-bottom: 0.75rem; font-weight: 600; font-family: var(--font); }
+.prose h2 { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.prose h3 { font-size: 0.95rem; color: var(--text); }
+.prose p { margin-bottom: 1rem; color: #d4d8de; line-height: 1.8; }
+.prose ul, .prose ol { padding-left: 1.5rem; margin-bottom: 1rem; }
+.prose li { margin-bottom: 0.4rem; color: #d4d8de; }
+.prose code { background: var(--surface); padding: 0.1em 0.4em; border-radius: 3px; font-size: 0.85em; font-family: var(--font); }
+.prose pre { background: var(--surface); border: 1px solid var(--border); padding: 1rem; border-radius: 4px; overflow-x: auto; margin-bottom: 1rem; font-family: var(--font); }
+.prose blockquote { border-left: 3px solid var(--border); padding-left: 1rem; color: var(--muted); margin-bottom: 1rem; }
+.prose strong { color: var(--text); }
+
+/* ── Axis bars ── */
+.axis-bar { padding: 1.25rem 0; border-bottom: 1px solid var(--border); }
+.axis-bar:last-child { border-bottom: none; }
+.axis-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 0.4rem; gap: 1rem; }
+.axis-label { font-size: 0.9rem; font-weight: 600; flex: 1; min-width: 0; }
+.axis-meta-right { display: flex; align-items: center; gap: 0.6rem; flex-shrink: 0; }
+.axis-score { font-size: 11px; font-weight: 700; font-family: var(--font); }
+.axis-score-pos { color: var(--amber); }
+.axis-score-neg { color: var(--accent); }
+.axis-score-zero { color: var(--muted); }
+.axis-confidence { font-size: 11px; color: var(--muted); }
+.axis-obs { font-size: 11px; color: var(--muted); opacity: 0.7; }
+.axis-poles { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 0.5rem; gap: 1rem; }
+.axis-poles .pole { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.axis-track { position: relative; height: 4px; background: var(--border); border-radius: 2px; margin-bottom: 0.6rem; }
+.axis-fill { position: absolute; top: 0; height: 100%; border-radius: 2px; }
+.axis-center-tick { position: absolute; left: 50%; top: -3px; width: 1px; height: 10px; background: var(--muted); transform: translateX(-50%); opacity: 0.4; }
+.axis-marker { position: absolute; top: -4px; width: 12px; height: 12px; border-radius: 50%; background: var(--text); border: 2px solid var(--bg); transform: translateX(-50%); }
+.axis-marker-seed { background: var(--border); border-color: var(--surface); }
+.axis-inactive { opacity: 0.45; }
+.axis-topics { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.topic-tag { font-size: 10px; padding: 0.15em 0.6em; background: var(--surface); border: 1px solid var(--border); border-radius: 2px; color: var(--muted); }
+
+/* ── Ontology page ── */
+.ontology-meta { display: flex; gap: 2rem; flex-wrap: wrap; margin-bottom: 2rem; padding: 1rem 1.5rem; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; }
+.ontology-stat { display: flex; flex-direction: column; gap: 0.25rem; }
+.ontology-stat .stat-val { font-size: 1.6rem; font-weight: 700; }
+.ontology-stat .stat-key { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.ontology-seeded { margin-top: 2.5rem; }
+.ontology-section-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 0.5rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
+
+/* ── About page ── */
+.about-page { max-width: 720px; }
+.about-stats { display: flex; gap: 2rem; flex-wrap: wrap; margin-bottom: 2rem; padding: 1rem 1.5rem; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; }
+.about-stat { display: flex; flex-direction: column; gap: 0.2rem; }
+.about-stat-val { font-size: 1.5rem; font-weight: 700; }
+.about-stat-key { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.about-tldr { margin-bottom: 2.5rem; padding: 1.1rem 1.5rem; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 4px; }
+.about-tldr-label { font-size: 10px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.14em; font-weight: 700; margin-bottom: 0.75rem; }
+.about-tldr-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.55rem; }
+.about-tldr-list li { font-size: 13px; color: #d4d8de; line-height: 1.6; padding-left: 1rem; position: relative; font-family: var(--font-prose); }
+.about-tldr-list li::before { content: "–"; position: absolute; left: 0; color: var(--muted); }
+
+/* ── Latest post card ── */
+.latest-post-wrap { margin-bottom: 2rem; }
+.latest-post-label { display: flex; align-items: center; gap: 0.5rem; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 0.5rem; }
+.latest-post-type { font-size: 10px; padding: 0.1em 0.5em; background: var(--surface); border: 1px solid var(--border); border-radius: 2px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.latest-post-card { padding: 1rem 1.25rem; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; }
+.latest-post-content { font-size: 0.95rem; font-family: var(--font-prose); color: #d4d8de; line-height: 1.7; margin-bottom: 0.75rem; }
+.latest-post-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.latest-post-time { font-size: 11px; color: var(--muted); }
+.latest-post-links { display: flex; gap: 1rem; }
+.latest-post-link { font-size: 11px; color: var(--muted); text-decoration: none; }
+.latest-post-link:hover { color: var(--text); }
+.latest-post-empty { font-size: 13px; color: var(--muted); }
+
+/* ── Pagination ── */
+.pagination { display: flex; align-items: center; justify-content: center; gap: 1.5rem; padding: 2rem 0 1rem; }
+.pagination-btn { font-size: 12px; color: var(--accent); text-decoration: none; letter-spacing: 0.05em; }
+.pagination-btn:hover { text-decoration: underline; }
+.pagination-disabled { color: var(--muted); cursor: default; }
+.pagination-info { font-size: 11px; color: var(--muted); }
+
+/* ── Empty state ── */
+.empty { color: var(--muted); font-size: 13px; padding: 2rem 0; }
+
+/* ── Journal index ── */
+.journal-days { display: flex; flex-direction: column; gap: 2rem; }
+.journal-day-group { border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.journal-day-header { padding: 0.6rem 1rem; background: var(--surface); font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; border-bottom: 1px solid var(--border); }
+.journal-hour-list { display: flex; flex-direction: column; }
+.journal-hour-item { display: flex; align-items: center; gap: 1rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); text-decoration: none; color: var(--text); transition: background 0.1s; }
+.journal-hour-item:last-child { border-bottom: none; }
+.journal-hour-item:hover { background: var(--surface); }
+.hour-tag { font-size: 13px; font-weight: 700; min-width: 48px; color: var(--accent); }
+.hour-label { font-size: 12px; color: var(--muted); }
+
+/* ── Journal entry nav ── */
+.journal-nav { display: flex; align-items: center; margin-top: 0.75rem; font-size: 12px; }
+
+/* ── Journal HTML body (agent-written HTML) ── */
+.journal-html-body { max-width: 720px; font-family: var(--font-prose); font-size: 1.05rem; }
+.journal-html-body header { display: none; } /* header already shown in report-header */
+.journal-html-body time { font-size: 11px; color: var(--muted); font-family: var(--font); }
+.journal-html-body .day-label { font-size: 11px; color: var(--muted); margin-left: 0.5rem; font-family: var(--font); }
+
+.journal-html-body h1, .journal-html-body h2, .journal-html-body h3 {
+  font-family: var(--font);
+  font-weight: 600;
+  margin-top: 2rem;
+  margin-bottom: 0.75rem;
+}
+.journal-html-body h2 { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.journal-html-body h3 { font-size: 1rem; color: var(--text); }
+
+.journal-html-body section { margin-bottom: 2rem; }
+.journal-html-body section + section { padding-top: 1.5rem; border-top: 1px solid var(--border); }
+
+.journal-html-body p { color: #d4d8de; line-height: 1.85; margin-bottom: 1.1rem; }
+.journal-html-body blockquote { border-left: 3px solid var(--accent); padding-left: 1rem; color: #9ca3af; margin: 1.25rem 0; font-style: italic; }
+.journal-html-body strong { color: var(--text); font-weight: 600; }
+.journal-html-body em { color: #9ca3af; }
+.journal-html-body a { color: var(--accent); }
+.journal-html-body sup a { font-size: 10px; color: var(--muted); font-family: var(--font); }
+
+/* ── Figures / screenshots ── */
+.journal-html-body figure { margin: 1.5rem 0; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.journal-html-body figure img { width: 100%; display: block; }
+.journal-html-body figcaption { padding: 0.6rem 1rem; font-size: 12px; color: var(--muted); background: var(--surface); border-top: 1px solid var(--border); }
+
+/* ── Footnotes ── */
+.journal-html-body .footnotes { margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border); font-family: var(--font); }
+.journal-html-body .footnotes ol { padding-left: 1.5rem; }
+.journal-html-body .footnotes li { font-size: 12px; color: var(--muted); margin-bottom: 0.5rem; line-height: 1.6; }
+.journal-html-body .footnotes a { color: var(--accent); word-break: break-all; }

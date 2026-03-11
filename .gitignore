@@ -1,0 +1,45 @@
+# Runtime state (generated at runtime — do not commit)
+state/*.json
+state/*.txt
+state/*.md
+state/*.jsonl
+state/snapshots/
+
+# Journals and content (generated — commit your own)
+journals/*.html
+checkpoints/checkpoint_*.md
+checkpoints/latest.md
+daily/*.md
+articles/*.md
+ponders/*.md
+
+# Keep empty directory markers
+!state/.gitkeep
+!journals/.gitkeep
+!journals/assets/.gitkeep
+!checkpoints/.gitkeep
+!daily/.gitkeep
+!articles/.gitkeep
+!ponders/.gitkeep
+
+# Secrets and local config
+.env
+.env.local
+.openclaw/
+.claude/
+
+# Node
+node_modules/
+runner/node_modules/
+scraper/node_modules/
+web/node_modules/
+web/.next/
+web/tsconfig.tsbuildinfo
+
+# Logs
+runner/runner.log
+scraper/scraper.log
+runner/run.pid
+
+# macOS
+.DS_Store
