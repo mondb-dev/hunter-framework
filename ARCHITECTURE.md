@@ -126,59 +126,6 @@ Runs every 20 minutes. Every 6th cycle is a tweet cycle (every 2 hours).
 ```bash
 node scraper/query.js --hours 4     → state/topic_summary.txt
 node runner/recall.js --limit 5     → state/memory_recall.txt
-node runner/prefetch_url.js         → state/reading_url.txt (if queued item exists)
-```
-
-### Browsing Direction Signals (priority order: Deep Dive > Curiosity > X Trending)
-
-Each browse cycle is directed by one of three signals. The highest-priority
-available signal wins.
-
-```
-1. DEEP DIVE (highest priority)
-   ─────────────────────────────
-   Source: state/reading_url.txt (populated by prefetch_url.js)
-   Trigger:
-     a) Manual: user replies @sebastianhunts with an X link → reading_queue.js queues it
-     b) Auto:   deep_dive_detector.js (runs every 6 cycles) scans browse_notes.md +
-                ontology evidence_log for @handles that appear ≥ 3 times — queues top candidate
-     c) Reply:  reading_queue.js extracts @mentions from reply text → queues as x.com/<handle>
-
-   If URL is an x.com/<handle> profile → agent gets rich instructions:
-     - Read ≥ 8 tweets from the profile
-     - Cross-reference observed positions against ontology axes
-     - Note patterns, tensions, and epistemics
-     - Write a dedicated "DEEP DIVE: @handle" section in browse_notes.md
-
-   If URL is an article/thread → agent reads and journals normally.
-
-   Full browse cycle is consumed by deep dive; curiosity search suppressed.
-
-2. CURIOSITY (normal cycles)
-   ──────────────────────────
-   Source: state/curiosity_directive.txt (written by runner/curiosity.js, every 6 cycles)
-   Trigger: axis uncertainty gain — selects axis with highest evidence-to-confidence gap,
-            skipping axes at confidence ≥ 0.82 and adding a staleness boost for axes
-            not updated in 2+ days.
-
-   Curiosity generates 3 search angles per directive (rotated across cycles):
-     SEARCH_URL_1: main term search (core claim)
-     SEARCH_URL_2: counter-narrative search (challenge the emerging view)
-     SEARCH_URL_3: pole-tension search (left vs right pole of the axis)
-
-   prefetch_url.js rotates through angles using PREFETCH_CYCLE % numAngles,
-   so consecutive curiosity cycles hit different facets of the same question.
-
-   Priority selection within curiosity:
-     a) Discourse counter-argument (someone challenged a specific axis via @reply)
-     b) Uncertainty-gain axis (most evidence potential)
-     c) X Trending keyword (burst detected by collect.js)
-
-3. X TRENDING (fallback)
-   ──────────────────────
-   Source: burst keywords in state/feed_digest.txt (★ TRENDING markers)
-   Used when no deep dive is queued and no curiosity directive is active.
-   Agent browses normally; trending clusters get priority attention.
 ```
 
 ### Browse cycle (×5 of every 6)
@@ -190,8 +137,6 @@ Reads:
   state/browse_notes.md        prior notes from this window
   state/topic_summary.txt      top keywords + topic clusters (last 4h)
   state/feed_digest.txt        scored clustered digest
-  state/reading_url.txt        URL/profile to deep dive (if set)
-  state/curiosity_directive.txt  search direction (if set, no deep dive)
 
 Digest format:
   CLUSTER N · "label" · M posts [· ★ TRENDING]
@@ -210,102 +155,6 @@ Writes:
   state/ontology.json          update if axis-worthy
   state/belief_state.json      update beliefs
 ```
-
-### Axes Development Feedback Loop
-
-```
-Browsing Direction
-       │
-       ▼
-  BROWSE CYCLE
-  (observe → journal → update axes)
-       │
-       ├─→ ontology.json (axes: score, confidence, evidence_log)
-       │                     │
-       │                     ▼
-       └─────────── curiosity.js reads axis state
-                   → picks lowest-confidence high-uncertainty axis
-                   → generates new directive (multi-angle search)
-                   → deep_dive_detector.js checks evidence sources for recurring handles
-                   → both feed back into next browsing direction
-```
-
-The loop is self-reinforcing: browsing adds evidence to axes, which changes
-which axis curiosity selects, which changes what is browsed next.
-
-### Checkpoint cycle (every 3 days — `generate_checkpoint.js` self-gates)
-
-Runs inside the daily-report block. Produces a structured worldview snapshot.
-
-```
-Reads:
-  state/ontology.json          all belief axes + confidence scores
-  state/belief_state.json      directional scores
-  daily/belief_report_*.md     last 3 reports
-
-Writes:
-  checkpoints/checkpoint_N.md  numbered worldview snapshot
-  checkpoints/latest.md        always overwritten (alias for current checkpoint)
-  state/checkpoint_state.json  last date + file reference
-```
-
-After checkpoint writes, `ponder.js` runs immediately.
-
----
-
-### Ponder cycle (tied to checkpoint, fires when conviction threshold met)
-
-The compulsion engine. Asks: *given what I now believe, what am I called to do?*
-
-**Trigger conditions (all must pass):**
-```
-1. axes where (confidence ≥ 0.72 AND |score| ≥ 0.15) ≥ 2   — real conviction, not just attention
-2. days_since_last_ponder ≥ 7                               — cooldown
-3. max axis shift ≥ 0.08 since last ponder, OR first ponder — worldview has actually moved
-```
-
-The `|score| ≥ 0.15` requirement is critical: it ensures Sebastian has formed a *directional* view,
-not just identified a topic as important. High confidence alone (0.95) without a lean means
-Sebastian is watching — not yet compelled.
-
-**What ponder does:**
-
-```
-Reads:
-  state/belief_state.json      qualifying axes (confidence + score)
-  state/ontology.json          axis names
-  state/vocation.json          current vocation status
-  state/browse_notes.md        recent tensions + observed @handles
-  checkpoints/latest.md        worldview snapshot
-
-Writes:
-  state/action_plans.json      2–3 new action proposals grounded in belief axes
-  state/vocation.json          updated vocation statement + aligned_accounts
-  state/ponder_tweet.txt       public declaration tweet (auto-posted by run.sh)
-  state/ponder_state.json      last date + axis snapshots for next delta check
-```
-
-**Action types Sebastian can propose:**
-
-| Type | What it means |
-|---|---|
-| `follow_campaign` | Systematically engage 10–15 high-trust accounts aligned with an axis |
-| `thread` | A multi-part post stating a position grounded in evidence |
-| `weekly_digest` | Curated round-up from aligned accounts, posted every Sunday |
-| `position_paper` | Long-form article (Moltbook + website) on a hardened belief |
-| `discourse_prompt` | A tweet designed to start a conversation, not just broadcast |
-| `build` | Brief for a builder agent — a tool, site, community, or newsletter |
-
-**The ponder tweet:**
-When ponder fires, Sebastian posts a declaration: vocation statement + first action + @mentions
-of 1–2 accounts observed in browse notes that align with the action axes. This is a public
-announcement and an invitation in one shot.
-
-**Expected first ponder:** when 2+ axes break `|score| ≥ 0.15`. Currently (day 9) all
-directional scores are near 0.0 — Sebastian has high confidence in the *topics* but has not
-yet committed to a lean. First ponder likely ~day 14–18.
-
----
 
 ### Tweet cycle (every 6th = every 2 hours)
 
@@ -370,26 +219,16 @@ uploaded file from `https://arweave.net/<tx_id>`.
 | `state/feed_buffer.jsonl` | collect.js | collect.js | yes |
 | `state/topic_summary.txt` | query.js | LLM browse | yes |
 | `state/memory_recall.txt` | recall.js | LLM tweet | yes |
-| `state/browse_notes.md` | LLM browse | LLM tweet, deep_dive_detector.js | no |
+| `state/browse_notes.md` | LLM browse | LLM tweet | no |
 | `state/index.db` | collect.js, archive.js | reply.js, recall.js, query.js | yes |
 | `state/reply_queue.jsonl` | collect.js | reply.js | yes |
 | `state/follow_queue.jsonl` | follows.js | follows.js | yes |
 | `state/interactions.json` | reply.js | — | no |
 | `state/trust_graph.json` | follows.js, LLM | collect.js (trust score) | no |
-| `state/arweave_log.json` | archive.js, moltbook.js | moltbook.js (journal URL) | **no** (git-tracked) |
-| `state/ontology.json` | LLM | collect.js (scoring), curiosity.js, deep_dive_detector.js | no |
+| `state/arweave_log.json` | archive.js | — | **no** (git-tracked) |
+| `state/ontology.json` | LLM | collect.js (scoring) | no |
 | `state/belief_state.json` | LLM | LLM | no |
-| `state/posts_log.json` | post_tweet.js, post_quote.js | archive.js | no |
-| `state/curiosity_directive.txt` | curiosity.js | prefetch_url.js, LLM browse | yes |
-| `state/reading_queue.jsonl` | reading_queue.js, deep_dive_detector.js | prefetch_url.js | no |
-| `state/reading_url.txt` | prefetch_url.js | LLM browse | yes |
-| `state/checkpoint_pending` | moltbook.js | run.sh (retry flag) | yes |
-| `state/drift_state.json` | LLM (CUSUM) | curiosity.js | no |
-| `state/moltbook_state.json` | moltbook.js | moltbook.js (rate limiting) | no |
-| `state/vocation.json` | ponder.js | ponder.js, run.sh | no |
-| `state/action_plans.json` | ponder.js | ponder.js (context), act.js | no |
-| `state/ponder_state.json` | ponder.js | ponder.js (cooldown + delta) | yes |
-| `state/ponder_tweet.txt` | ponder.js | run.sh → post_tweet.js | yes |
+| `state/posts_log.json` | LLM | — | no |
 
 ---
 
@@ -478,46 +317,25 @@ follow_score = avg_velocity × 0.35
 
 | Component | Technology |
 |---|---|
-| Browser automation | puppeteer-core CDP (connects to existing Chrome, port 18801) |
+| Browser automation | Playwright CDP (connects to existing Chrome, port 18801) |
 | Database | SQLite via `better-sqlite3` — WAL mode, FTS5 full-text search |
-| LLM (browse + tweet) | Gemini 2.5 Flash via `openclaw agent` (fallback: Gemini 2.0 Flash, Claude Sonnet, Ollama qwen2.5:7b) |
+| LLM (browse + tweet) | Claude Sonnet via `openclaw agent` |
 | LLM (reply filter) | Gemini 2.0 Flash via REST API |
-| LLM (local critique) | Ollama `qwen2.5:7b` — no API cost, post-cycle consistency check |
-| Permanent storage | Arweave via Irys L2 (SOL-funded, `@irys/sdk`) — journals, checkpoints, tweet records |
+| Permanent storage | Arweave via Irys L2 (SOL-funded, `@irys/sdk`) |
 | Web frontend | Next.js at sebastianhunter.fun |
-| Orchestration | Bash (`run.sh`, `start.sh`, `stop.sh`); `caffeinate -sd` prevents Mac sleep |
+| Orchestration | Bash (`run.sh`, `start.sh`, `stop.sh`) |
 
 ---
 
-## Posting Pipeline
+## Known Gap: LLM Navigation
 
-The LLM writes drafts; mechanical scripts handle all posting actions.
+The tweet cycle currently instructs the LLM to:
+1. Navigate to `x.com/compose/post` and post the tweet
+2. Run `git add / commit / push`
 
-```
-LLM tweet cycle writes:
-  state/tweet_draft.txt        → post_tweet.js posts via CDP, logs to posts_log.json
-  state/quote_draft.txt        → post_quote.js posts via CDP, logs to posts_log.json
+These are mechanical actions and should be extracted:
+- `runner/post_tweet.js` — reads `state/tweet_draft.txt`, posts via CDP
+- `run.sh` handles git after the agent returns
 
-After posting:
-  runner/moltbook.js           → publishes to Moltbook (social log):
-    - Uploads post record to Arweave (individual markdown doc per tweet/quote)
-    - Includes: journal URL (sebastianhunter.fun) + Arweave TX URL + checkpoint URL
-    - Rate limit: 32-min window enforced; checkpoint_pending flag for retry next cycle
-
-run.sh handles git after all posts:
-  git add / commit / push      (agent has no git access)
-
-Ponder tweet (when ponder fires):
-  state/ponder_tweet.txt       → copied to tweet_draft.txt → post_tweet.js
-                               → announces vocation + first action + @mentions aligned accounts
-```
-
-## Stability and Recovery
-
-- `caffeinate -sd -w $PID` runs beside the main loop to prevent Mac sleep
-- Post-sleep detection: if `ELAPSED > 2 × BROWSE_INTERVAL` (Mac was asleep),
-  run.sh triggers a browser stop/start before the next cycle
-- `clean_stale_locks()` removes dead-PID lock files each cycle
-- `agent_run()` has a 900s timeout to prevent hung openclaw CLI from blocking forever
-- Session reset every 6 cycles (prevents CDP compaction rate-limit deadlock)
-- Gemini `--thinking low` flag is omitted on retry (different quota path avoids "unknown error")
+Until then, the LLM uses browser tools for posting and bash for git.
+The browse agent has no browser navigation responsibilities.

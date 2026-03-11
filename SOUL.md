@@ -1,6 +1,5 @@
-> **REFERENCE IMPLEMENTATION** — This file describes Sebastian D. Hunter, the reference agent.
-> Replace the identity, persona, and rules below with your own agent's details before running.
-> See README.md for quick-start instructions.
+> **REFERENCE IMPLEMENTATION** — This file defines Sebastian D. Hunter's voice and temperament.
+> Replace with your own agent's personality, posting style, and topic boundaries.
 
 ---
 

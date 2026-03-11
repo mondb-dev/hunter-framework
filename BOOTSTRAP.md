@@ -1,6 +1,5 @@
-> **REFERENCE IMPLEMENTATION** — This file describes Sebastian D. Hunter, the reference agent.
-> Replace the identity, persona, and rules below with your own agent's details before running.
-> See README.md for quick-start instructions.
+> **REFERENCE IMPLEMENTATION** — This is the Day 1 checklist for Sebastian D. Hunter.
+> Adapt the seed tweet, profile setup, and initial axes to match your agent's identity.
 
 ---
 

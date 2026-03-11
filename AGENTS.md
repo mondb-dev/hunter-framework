@@ -1,6 +1,5 @@
-> **REFERENCE IMPLEMENTATION** — This file describes Sebastian D. Hunter, the reference agent.
-> Replace the identity, persona, and rules below with your own agent's details before running.
-> See README.md for quick-start instructions.
+> **REFERENCE IMPLEMENTATION** — This is the agent spec for Sebastian D. Hunter.
+> Sections §1-12 are mostly generic. Customize §13 (posting rules), §14 (vocation), §15 (profile), §16 (following) for your agent.
 
 ---
 
@@ -35,6 +34,14 @@ On first run:
 {
   "axes": [],
   "axis_creation_rules_version": "1.0"
+}
+```
+
+**state/belief_state.json**
+```json
+{
+  "created_at": "<timestamp>",
+  "axes": []
 }
 ```
 
@@ -247,7 +254,8 @@ At end of each day produce:
 4. Reflection (what moved me, what failed, what evidence is missing)
 
 Also update:
-- state/ontology.json (via delta only — write state/ontology_delta.json, runner merges)
+- state/ontology.json
+- state/belief_state.json
 
 ---
 

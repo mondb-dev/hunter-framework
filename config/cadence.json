@@ -1,0 +1,16 @@
+{
+  "_comment": "Cadence config — controls timing and frequency of all agent cycles. Reload requires runner restart.",
+
+  "browse_interval_seconds": 1200,
+  "tweet_every_cycles": 6,
+  "quote_offset_cycles": 3,
+
+  "article_every_cycles": 36,
+  "article_enabled": true,
+
+  "quote_enabled": true,
+  "tweet_enabled": true,
+
+  "session_reset_every_cycles": 6,
+  "scraper_interval_seconds": 600
+}
